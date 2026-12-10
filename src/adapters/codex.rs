@@ -32,9 +32,13 @@ pub fn scan(root: &Path) -> SourceScan {
         match parse_rollout(root, &path) {
             Ok(record) => sessions.push(record),
             // 解压/解码失败也要保留这一条，只是没有元数据，否则用户会以为会话不存在。
+            // 空文件例外：它没有任何内容，也没有"占盘"可言。
             Err(_) => {
-                failed += 1;
-                sessions.push(unreadable_record(root, &path));
+                let empty = std::fs::metadata(&path).map(|m| m.len() == 0).unwrap_or(true);
+                if !empty {
+                    failed += 1;
+                    sessions.push(unreadable_record(root, &path));
+                }
             }
         }
     }
@@ -253,7 +257,7 @@ mod tests {
     use std::io::Write;
 
     fn fixture(name: &str, lines: &[&str]) -> (std::path::PathBuf, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("asl-codex-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("asl-codex-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join(name);
         let mut file = File::create(&path).unwrap();

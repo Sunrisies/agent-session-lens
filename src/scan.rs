@@ -231,6 +231,10 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for idx in 0..sessions.len() {
         let Some(directory) = sessions[idx].directory.clone() else {
+            // 没有记录工作区路径（Codex 缺 cwd、Gemini 缺 .project_root 等），
+            // 没有可统计的对象，标成未统计而不是永远 pending。
+            sessions[idx].workspace_state = "denied".to_string();
+            sessions[idx].workspace_bytes = 0;
             continue;
         };
         let key = normalize(&directory);

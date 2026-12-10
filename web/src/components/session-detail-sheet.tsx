@@ -153,7 +153,7 @@ export function SessionDetailSheet({
     session?.workspace_state === "shared"
       ? "与其它会话共享同一目录，不计入总量"
       : session?.workspace_state === "denied"
-        ? "无权限读取，或目录内文件过多已跳过测量"
+        ? "没有记录工作区路径，或无权限读取、文件过多已跳过"
         : session?.workspace_state === "pending"
           ? "尚未测量（等待扫描完成）"
           : "递归统计该目录，同路径已在全局去重";

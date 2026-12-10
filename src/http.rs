@@ -61,14 +61,17 @@ pub fn spawn_scanner(app: Arc<App>) {
     std::thread::spawn(move || {
         run_scan(&app);
         loop {
-            // 收到 rescan 通知或等满一个周期都触发扫描；扫描本身有互斥位，
-            // 多余的重扫会被丢掉，所以这里不需要依赖谓词判断，也就不会丢唤醒。
+            // 先看有没有待处理的 rescan 请求：有就直接扫，不再等下一个周期。
+            // 只有确实没有请求时才挂起等待，因此扫描期间到达的通知不会被吞掉。
             {
-                let guard = lock(&app.wake);
-                let (mut guard, _) = app
-                    .cv
-                    .wait_timeout(guard, RESCAN_INTERVAL)
-                    .unwrap_or_else(|e| e.into_inner());
+                let mut guard = lock(&app.wake);
+                if !*guard {
+                    let (next, _) = app
+                        .cv
+                        .wait_timeout(guard, RESCAN_INTERVAL)
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = next;
+                }
                 *guard = false;
             }
             run_scan(&app);
@@ -93,11 +96,25 @@ fn run_scan(app: &App) {
     {
         lock(&app.state).scanning = true;
     }
-    let mut cache = lock(&app.cache);
-    let state = scan::scan_all(&mut cache);
-    cache.save();
-    drop(cache);
-    *lock(&app.state) = state;
+
+    // 扫描线程只有这一个，一次 panic 就会让它永久停摆，所以在这里兜住。
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut cache = lock(&app.cache);
+        let state = scan::scan_all(&mut cache);
+        cache.save();
+        state
+    }));
+
+    match outcome {
+        Ok(state) => *lock(&app.state) = state,
+        Err(_) => {
+            let mut state = lock(&app.state);
+            state.scanning = false;
+            state
+                .warnings
+                .push("扫描线程异常退出，已保留上一次的结果".to_string());
+        }
+    }
     app.scanning.store(false, Ordering::SeqCst);
 }
 
@@ -117,6 +134,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         return;
     }
     if request_line.len() > MAX_LINE_BYTES {
+        drain(&mut reader);
         send(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"request line too long");
         return;
     }
@@ -138,6 +156,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         }
         header_bytes += read;
         if header_bytes > MAX_HEADER_BYTES || read > MAX_LINE_BYTES {
+            drain(&mut reader);
             send(&mut stream, "431 Request Header Fields Too Large", "text/plain; charset=utf-8", b"headers too large");
             return;
         }
@@ -155,6 +174,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         }
     }
     if content_length > MAX_BODY_BYTES {
+        drain(&mut reader);
         send(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", b"body too large");
         return;
     }
@@ -264,6 +284,11 @@ fn origin_allowed(origin: Option<&str>) -> bool {
     let host = host_port.rsplit_once(':').map_or(host_port, |(name, _)| name);
     matches!(host, "127.0.0.1" | "localhost" | "[::1]")
 }
+/// 提前拒绝请求时也要把 body 读掉，否则关闭连接会让 RST 盖掉刚写的响应。
+fn drain(reader: &mut impl std::io::Read) {
+    let _ = std::io::copy(&mut reader.take(MAX_BODY_BYTES as u64), &mut std::io::sink());
+}
+
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;

@@ -1,6 +1,6 @@
 ---
 feature: agent-session-lens
-status: in-progress
+status: delivered
 updated: 2026-12-10
 source: feat/v1
 ---
@@ -9,7 +9,18 @@ source: feat/v1
 
 ## Report
 
-[Not finalized yet]
+**What was built** — 一个只读的本地 Web 应用，单 exe 内嵌前端：启动后扫描本机 6 个 agent 数据源，把 2681 个会话汇总成一张可排序 / 搜索 / 按源筛选的表格，按「对话正文 / 实际落盘 / 工作区占用」三层口径展示体积；点行打开详情（part 类型分解、模型、token、创建更新时间、工作区路径、承载库或文件，均带复制）；顶部可手动重扫、切换深浅主题，设置面板提供开机自启开关（写入 HKCU Run 键）与数据源状态。
+
+**Verification**
+
+- `cargo test`：PASS，25 passed / 0 failed（含 JSONL 解析、时间换算、标题清洗、id 唯一性、workspace 去重、Origin 校验、Gemini 分解、Codex token 取值与不可读文件等回归用例）
+- `cargo build --release`：PASS，单 exe 3.0 MB；内嵌前端哈希与 `web/dist` 一致（`index-fowb1e3h.js` / `index-Da0D277i.css` 当时值）
+- `npx tsc --noEmit`（web/）：PASS，无输出
+- `npm run build`（web/）：PASS，js 428.73 kB（gzip 135.79）/ css 38.66 kB（gzip 7.87）
+- `--once` 真实数据（2681 会话）：冷启动 69.6 s、热启动 6.4 s；`(source,id)` 唯一 2681/2681
+- 口径一致性：每个 SQLite 源 Σ`store_bytes` 与整库字节严格相等（diff 0）；Σ会话 `workspace_bytes` 与汇总一致；Σ`breakdown` ≤ `payload_bytes` 全部成立；`workspace_state` 无 `pending` 残留
+- HTTP：`/api/health`、`/api/state`（1.52 MB）、`/api/state?since=<当前版本>` 返回 `unchanged`、`/api/rescan` 后版本自增（实测 8.2 s 内完成）、`/api/autostart` GET/POST 与注册表实际值一致且能删除；跨站 Origin → 403、1.1 MB body → 413、`/api/stats` → 404、深链接 → 404
+- 浏览器走查（Playwright，真实后端）：100 行/页与分页 101–200、搜索 `rust` 得 77 行且全部命中、来源筛选 147 行全为 codex、创建时间升降序、详情面板三层体积与分解、自启开关与注册表同步、主题切换写入 localStorage、滚动时表头粘在 52 px、1600 px 无横向溢出、480 px 时表格在容器内横向滚动
 
 ## [S1] Problem
 
@@ -27,7 +38,7 @@ source: feat/v1
 
 单个 Rust 二进制 `agent-session-lens`，把 React 前端构建产物内嵌进去，一个 exe 即完整工具。
 
-- HTTP 服务用 `std::net::TcpListener` + 自建固定线程池，不引入 tokio / axum / hyper。
+- HTTP 服务用 `std::net::TcpListener` + 每连接一个线程（本地单用户，并发连接数极小），不引入 tokio / axum / hyper。扫描线程用 `catch_unwind` 兜住，避免一次 panic 让后台永久停摆。
 - 外部依赖只允许四个，且每个都有不可替代的理由：
   - `rusqlite`（feature `bundled`）：标准库无法读 SQLite，这是核心数据源。
   - `serde` + `serde_json`：message/part 的 `data` 列、Codex/Gemini/Claude 的 JSONL 全是 JSON。
@@ -115,7 +126,7 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 
 - SQLite payload 聚合以 `(路径, 文件大小, mtime)` 为失效键；键未变则直接复用，避免每次启动都扫 194 MB 的 `part` 表。
 - 工作区目录大小缓存 6 小时 TTL，且 `updated_at` 变化时强制重算。
-- 启动流程：先返回缓存内容（`version` 已有值）让首屏立刻可用，同时后台线程全量重扫，完成后 `version` 自增，前端轮询 `/api/state?since=<version>` 获取新数据。
+- 启动流程：先用缓存内容渲染首屏（此时 `version` 为 0，表示本进程还没有完成过扫描），后台线程全量重扫完成后 `version` 变成扫描时间戳，前端轮询 `/api/state?since=<version>` 取新数据。
 - 后台每 5 分钟自动增量重扫一次；UI 右上角提供手动刷新。
 
 ### S2.7 HTTP 接口
@@ -148,9 +159,9 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 
 - 源不存在：界面显示为“未发现”，仍需展示路径，方便用户确认是不是装到别处了。
 - JSONL 源的会话 id 取相对路径（见 S2.3），因为 Gemini 的所有文件共用一个 `sessionId`、Codex 同一线程的多个 rollout 分段也会复用 id；用相对路径才能保证全局唯一，否则前端列表 key 冲突会导致行渲染错乱。
-- 单个 JSONL 行解析失败：跳过该行并累加 `parse_errors`，不影响同文件其他行。SQLite 源同理，`json_extract` 一律用 `iif(json_valid(data), …)` 包住，一行坏 JSON 不会让整个源变成 error。
+- 单个 JSONL 行解析失败：跳过该行继续解析后面的行；存在解析失败的文件数会写进源摘要的 `note`。SQLite 源同理，`json_extract` 一律用 `iif(json_valid(data), …)` 包住，一行坏 JSON 不会让整个源变成 error。
 - zst 解码失败：会话记录仍然保留（id、文件大小、mtime 可用），标题标注“文件无法解析”，明细里没有模型与时间。
-- 目录无权限、是盘符根/根目录、或文件数超过 40 万：`workspace_state=denied`，不中断整体扫描。子目录读不了只跳过子目录，不否定整体结果。
+- 目录无权限、是盘符根/根目录、文件数超过 40 万、或者压根没有记录工作区路径：`workspace_state=denied`（含义是“没有可统计的对象”），不中断整体扫描。子目录读不了只跳过子目录，不否定整体结果。
 - 扫描互斥：同一时刻只允许一个扫描线程，重扫请求在扫描中时被合并；扫描线程用非毒化锁，避免一次 panic 让服务永久卡在 scanning。
 
 ## [S3] Out of Scope
