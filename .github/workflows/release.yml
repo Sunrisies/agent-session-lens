@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-14, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -66,18 +66,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             cross: false
             ext: ""
-          # Apple Silicon
-          - name: macos-arm64
-            os: macos-14
-            target: aarch64-apple-darwin
-            cross: false
-            ext: ""
-          # Intel Mac（在 arm64 runner 上交叉编译，避免依赖已下线的 macos-13）
-          - name: macos-x64
-            os: macos-14
-            target: x86_64-apple-darwin
-            cross: false
-            ext: ""
+
           - name: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -140,10 +129,58 @@ jobs:
             agent-session-lens-*.zip
           if-no-files-found: error
 
+
+  build-macos:
+    name: build · macos（arm64 + x64）
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 构建前端
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      # macos-latest 的具体架构随 GitHub 调整，两个目标都在这里交叉编译
+      - name: 编译两个架构
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: 归档
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          for pair in "aarch64-apple-darwin:macos-arm64" "x86_64-apple-darwin:macos-x64"; do
+            target="${pair%%:*}"; name="${pair##*:}"
+            tar czf "agent-session-lens-${VERSION}-${name}.tar.gz" -C "target/${target}/release" agent-session-lens
+          done
+          ls -lh agent-session-lens-*.tar.gz
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-session-lens-macos
+          path: agent-session-lens-macos-*.tar.gz
+          if-no-files-found: error
   release:
     name: 发布 Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
