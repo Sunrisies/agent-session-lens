@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -175,7 +175,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: agent-session-lens-macos
-          path: agent-session-lens-macos-*.tar.gz
+          path: agent-session-lens-*.tar.gz
           if-no-files-found: error
   release:
     name: 发布 Release
