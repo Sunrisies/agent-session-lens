@@ -177,8 +177,14 @@ mod tests {
 
     #[test]
     fn fallback_title_uses_directory_name() {
+        // Path::file_name 只认当前平台的分隔符，测试要用对应的写法
+        let dir = if cfg!(windows) {
+            r"D:\project\hover\hover-web"
+        } else {
+            "/home/u/project/hover-web"
+        };
         assert_eq!(
-            fallback_title(Some("D:\\project\\hover\\hover-web"), "Codex"),
+            fallback_title(Some(dir), "Codex"),
             "hover-web（无标题会话）"
         );
         assert_eq!(fallback_title(None, "Gemini CLI"), "Gemini CLI 会话");
