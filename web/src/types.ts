@@ -15,6 +15,8 @@ export type Totals = {
   payload_bytes: number;
   store_bytes: number;
   workspace_bytes: number;
+  /** 全部来源的 token 合计；token 已按 thread_id 去重 */
+  tokens: number;
 };
 
 export type SourceSummary = {
@@ -27,6 +29,8 @@ export type SourceSummary = {
   db_bytes: number;
   payload_bytes: number;
   workspace_bytes: number;
+  /** 该来源记录到的 token；未记录 token 的来源为 0 */
+  tokens: number;
   elapsed_ms: number;
   note: string | null;
 };
@@ -48,6 +52,11 @@ export type SessionRecord = {
   workspace_measured_at: number | null;
   models: string[];
   tokens: number | null;
+  /**
+   * Codex 的线程 ID。同一线程可能有多个 rollout 文件，
+   * 每个文件都记着线程结束时的累计 token，所以汇总时必须按它去重。
+   */
+  thread_id: string | null;
   archived: boolean;
   parent_id: string | null;
   breakdown: Breakdown;

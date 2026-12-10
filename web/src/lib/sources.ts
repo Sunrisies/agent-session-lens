@@ -9,9 +9,9 @@ export const SOURCES: SourceMeta[] = [
   { id: "mimocode", label: "mimocode", kind: "sqlite" },
   { id: "opencode", label: "opencode", kind: "sqlite" },
   { id: "kilo", label: "kilo", kind: "sqlite" },
-  { id: "codex", label: "codex", kind: "jsonl" },
-  { id: "gemini", label: "gemini", kind: "jsonl" },
-  { id: "claude", label: "claude", kind: "jsonl" },
+  { id: "codex", label: "Codex", kind: "jsonl" },
+  { id: "gemini", label: "Gemini CLI", kind: "jsonl" },
+  { id: "claude", label: "Claude Code", kind: "jsonl" },
 ];
 
 export const SOURCE_IDS = SOURCES.map((s) => s.id);

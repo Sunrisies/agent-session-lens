@@ -9,8 +9,8 @@ import type { LensState } from "@/types";
 function HeaderStat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="flex flex-col items-end px-3" title={hint}>
-      <span className="font-mono text-[9px] tracking-[0.12em] text-subtle">{label}</span>
-      <span className="font-mono text-[11.5px] leading-4 tabular-nums text-foreground">{value}</span>
+      <span className="text-[11px] tracking-[0.06em] text-subtle">{label}</span>
+      <span className="text-[12.5px] leading-4 font-medium tabular-nums text-foreground">{value}</span>
     </div>
   );
 }
@@ -37,25 +37,25 @@ export function TopBar({
   const busy = scanning || refreshing;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/92 backdrop-blur-md">
+    <header className="sticky top-0 z-40 bg-background/92 shadow-[inset_0_-1px_0_var(--hair)] backdrop-blur-md">
       <div className="mx-auto flex h-[52px] max-w-[1680px] items-center gap-3 px-4 lg:px-6">
-        <div className="flex size-6 shrink-0 items-end justify-center gap-[2px] border border-border bg-panel pb-[6px]">
-          <span className="block h-[5px] w-[2px] bg-signal" />
-          <span className="block h-[9px] w-[2px] bg-signal/70" />
-          <span className="block h-[7px] w-[2px] bg-signal/45" />
+        <div className="flex size-7 shrink-0 items-end justify-center gap-[2.5px] rounded-md bg-panel pb-[7px] shadow-elev1">
+          <span className="block h-[6px] w-[2.5px] rounded-full bg-signal" />
+          <span className="block h-[10px] w-[2.5px] rounded-full bg-signal/70" />
+          <span className="block h-[8px] w-[2.5px] rounded-full bg-signal/45" />
         </div>
 
         <div className="flex min-w-0 items-baseline gap-2">
-          <h1 className="truncate text-[13px] font-semibold tracking-tight">Agent 会话总览</h1>
-          <span className="hidden font-mono text-[9px] tracking-[0.16em] text-subtle uppercase sm:inline">
-            local · read-only
+          <h1 className="truncate text-[16px] font-semibold tracking-tight">Agent 会话总览</h1>
+          <span className="hidden text-[11px] tracking-[0.08em] text-subtle sm:inline">
+            本地 · 只读
           </span>
         </div>
 
         {mock ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="shrink-0 cursor-help rounded-sm border border-dashed border-signal/50 px-1 py-px font-mono text-[9px] tracking-wider text-signal uppercase">
+              <span className="shrink-0 cursor-help rounded-full bg-signal/15 px-2 py-0.5 text-[11px] font-medium text-signal">
                 dev mock
               </span>
             </TooltipTrigger>
@@ -67,13 +67,13 @@ export function TopBar({
 
         <div className="ml-auto flex items-center">
           {scanning ? (
-            <span className="mr-3 hidden items-center gap-1.5 border border-signal/35 bg-signal/10 px-2 py-[3px] font-mono text-[9.5px] tracking-wide text-signal sm:flex">
+            <span className="mr-3 hidden items-center gap-1.5 rounded-full bg-signal/12 px-2.5 py-1 text-[11px] font-medium text-signal sm:flex">
               <span className="size-1.5 rounded-full bg-signal pulse-dot" />
               正在扫描…
             </span>
           ) : null}
 
-          <div className="hidden items-center divide-x divide-border md:flex">
+          <div className="hidden items-center divide-x divide-hair md:flex">
             <HeaderStat
               label="会话"
               value={state ? formatInt(state.totals.sessions) : "—"}

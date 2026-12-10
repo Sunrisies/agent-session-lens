@@ -47,7 +47,30 @@ pub fn scan(root: &Path) -> SourceScan {
     }
     summary.db_bytes = sessions.iter().map(|s| s.store_bytes).sum();
     summary.elapsed_ms = started.elapsed().as_millis() as u64;
-    SourceScan { summary, sessions }.finish()
+    SourceScan { summary, sessions }
+        .finish()
+        .with_thread_deduped_tokens()
+}
+
+impl crate::adapters::SourceScan {
+    /// Codex 的 token_count 是**线程累计值**：同一线程被切成多个 rollout 文件时，
+    /// 后一段的数字包含了前一段，逐条相加会成倍高估。这里按线程取最大值再求和。
+    fn with_thread_deduped_tokens(mut self) -> Self {
+        let mut per_thread: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        let mut orphan: u64 = 0;
+        for session in &self.sessions {
+            match (session.thread_id.as_ref(), session.tokens) {
+                (Some(thread), Some(tokens)) => {
+                    let slot = per_thread.entry(thread.clone()).or_insert(0);
+                    *slot = (*slot).max(tokens);
+                }
+                (None, Some(tokens)) => orphan += tokens,
+                _ => {}
+            }
+        }
+        self.summary.tokens = per_thread.values().sum::<u64>() + orphan;
+        self
+    }
 }
 
 fn collect(root: &Path) -> Vec<PathBuf> {
@@ -97,6 +120,7 @@ fn parse_rollout(root: &Path, path: &Path) -> Result<SessionRecord, String> {
     };
 
     let mut directory: Option<String> = None;
+    let mut thread_id: Option<String> = None;
     let mut created = 0i64;
     let mut model: Option<String> = None;
     let mut title: Option<String> = None;
@@ -125,6 +149,11 @@ fn parse_rollout(root: &Path, path: &Path) -> Result<SessionRecord, String> {
             first_line = false;
             if let Ok(value) = serde_json::from_slice::<Value>(&buf) {
                 if let Some(payload) = value.get("payload") {
+                    thread_id = payload
+                        .get("session_id")
+                        .or_else(|| payload.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                     directory = payload
                         .get("cwd")
                         .and_then(Value::as_str)
@@ -194,6 +223,7 @@ fn parse_rollout(root: &Path, path: &Path) -> Result<SessionRecord, String> {
     record.store_bytes = disk_bytes;
     record.models = model.into_iter().collect();
     record.tokens = tokens;
+    record.thread_id = thread_id;
     record.breakdown = breakdown;
     Ok(record)
 }

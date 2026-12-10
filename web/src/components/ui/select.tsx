@@ -26,10 +26,10 @@ function SelectTrigger({
       data-slot="select-trigger"
       data-size={size}
       className={cn(
-        "flex w-fit items-center justify-between gap-1.5 rounded-sm border border-border bg-transparent px-2 whitespace-nowrap outline-none transition-colors",
-        "text-[11.5px] text-foreground hover:border-border-strong hover:bg-panel-2",
-        "focus-visible:border-border-strong focus-visible:ring-2 focus-visible:ring-ring/30",
-        "disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-7 data-[size=sm]:h-6",
+        "flex w-fit items-center justify-between gap-1.5 rounded-md bg-sunken px-2.5 whitespace-nowrap outline-none transition-colors",
+        "text-[12px] text-foreground hover:bg-panel-2",
+        "focus-visible:bg-panel focus-visible:ring-2 focus-visible:ring-ring/35",
+        "disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-8 data-[size=sm]:h-7",
         "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3",
         className,
       )}
@@ -55,7 +55,7 @@ function SelectContent({
         data-slot="select-content"
         position={position}
         className={cn(
-          "relative z-50 max-h-(--radix-select-content-available-height) min-w-[6rem] overflow-y-auto overflow-x-hidden rounded-sm border border-border bg-panel text-foreground shadow-xl",
+          "relative z-50 max-h-(--radix-select-content-available-height) min-w-[6rem] overflow-y-auto overflow-x-hidden rounded-md bg-panel text-foreground shadow-elev2",
           position === "popper" && "data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1",
           className,
         )}
@@ -96,7 +96,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1 pr-6 pl-2 text-[11.5px] outline-none select-none",
+        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pr-6 pl-2 text-[12.5px] outline-none select-none",
         "focus:bg-panel-2 focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3",
         className,

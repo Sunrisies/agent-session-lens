@@ -24,6 +24,28 @@ export function formatBytes(bytes: number): string {
   return `${value} ${unit}`;
 }
 
+/**
+ * token 用中文习惯的进位单位：亿 / 万。
+ * 5,179,475,639 → 51.8 亿；94,180,905 → 9418 万。
+ */
+export function formatTokensParts(tokens: number): { value: string; unit: string } {
+  const n = Number.isFinite(tokens) ? Math.max(0, tokens) : 0;
+  if (n < 10_000) return { value: formatInt(n), unit: "" };
+  if (n < 100_000_000) {
+    const scaled = n / 10_000;
+    const digits = scaled >= 1000 ? 0 : scaled >= 100 ? 1 : 2;
+    return { value: scaled.toFixed(digits), unit: "万" };
+  }
+  const scaled = n / 100_000_000;
+  const digits = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2;
+  return { value: scaled.toFixed(digits), unit: "亿" };
+}
+
+export function formatTokens(tokens: number): string {
+  const { value, unit } = formatTokensParts(tokens);
+  return unit ? `${value} ${unit}` : value;
+}
+
 
 export function formatPercent(part: number, total: number): string {
   if (!total || total <= 0) return "0%";

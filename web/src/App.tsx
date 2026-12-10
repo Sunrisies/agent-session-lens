@@ -39,15 +39,15 @@ export default function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 pt-2.5 pb-8 lg:px-6">
+        <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 pt-3 pb-10 lg:px-6">
           {state && error ? (
-            <div className="mb-2.5">
+            <div className="mb-3">
               <ConnectionBanner message={error} onRetry={retry} />
             </div>
           ) : null}
 
           {state ? (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <KpiCards state={state} />
               <SourceStrip sources={state.sources} />
               <SessionTable
@@ -58,17 +58,17 @@ export default function App() {
               />
               <WarningsNote warnings={state.warnings} />
 
-              <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-mono text-[9px] text-subtle">
-                <span className="tabular-nums">v{state.version}</span>
-                <span className="text-border-strong">|</span>
-                <span className="tabular-nums">
+              <footer className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 pt-1 text-[11px] text-subtle">
+                <span className="tnum">v{state.version}</span>
+                <span className="text-border-strong">·</span>
+                <span className="tnum">
                   {formatInt(state.totals.sessions)} 会话 · 正文{" "}
                   {formatBytes(state.totals.payload_bytes)} · 落盘{" "}
                   {formatBytes(state.totals.store_bytes)} · 工作区{" "}
                   {formatBytes(state.totals.workspace_bytes)}
                 </span>
-                <span className="text-border-strong">|</span>
-                <span className="tabular-nums">扫描 {formatDuration(state.duration_ms)}</span>
+                <span className="text-border-strong">·</span>
+                <span className="tnum">扫描 {formatDuration(state.duration_ms)}</span>
                 <span className="ml-auto">只读 · 本地 · 无网络请求</span>
               </footer>
             </div>

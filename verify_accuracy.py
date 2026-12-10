@@ -268,6 +268,94 @@ else:
     fail("claude", f"{cfiles} vs {len(by_src['claude'])}")
 
 # ---------------- 工作区 ----------------
+# ---------------- 累计 token ----------------
+sqlite_token_sum = 0
+token_drift = False
+for src_id, folder, name in [
+    ("mimocode", "mimocode", "mimocode.db"),
+    ("opencode", "opencode", "opencode.db"),
+    ("kilo", "kilo", "kilo.db"),
+]:
+    db = os.path.expanduser(f"~/.local/share/{folder}/{name}")
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    per = collections.Counter()
+    for sid, data in conn.execute("select session_id, data from message where data like '%token%'"):
+        try:
+            obj = json.loads(data)
+        except Exception:
+            continue
+        tk = obj.get("tokens") or {}
+        per[sid] += int(tk.get("input") or 0) + int(tk.get("output") or 0) + int(tk.get("reasoning") or 0)
+    sub = sum(per.values())
+    sqlite_token_sum += sub
+    got = sources[src_id]["tokens"]
+    if sub == got:
+        ok(f"{src_id}: tokens 累计精确 {sub:,}")
+    elif sub > got:
+        token_drift = True
+        drift(f"{src_id}: tokens 快照偏小", f"API {got:,} / 现在 {sub:,}（快照后仍在写入）")
+    else:
+        fail(f"{src_id}: tokens 累计", f"API {got:,} / 实际 {sub:,}")
+    conn.close()
+
+root_tok = os.path.expanduser("~/.codex/sessions")
+tok_files = []
+for d, _s, names in os.walk(root_tok):
+    tok_files += [
+        os.path.join(d, n)
+        for n in names
+        if n.startswith("rollout-") and (n.endswith(".jsonl") or n.endswith(".jsonl.zst"))
+    ]
+print(f"按线程重算 Codex 累计 token（{len(tok_files)} 个文件）…", flush=True)
+
+
+def codex_lines(path):
+    if path.endswith(".zst"):
+        proc = subprocess.Popen(["zstd", "-dc", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        for raw in proc.stdout:
+            yield raw.decode("utf-8", "replace")
+        proc.wait()
+    else:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                yield line
+
+
+per_thread, orphan = {}, 0
+for path in tok_files:
+    thread, last = None, None
+    for line in codex_lines(path):
+        if thread is None and '"session_meta"' in line:
+            try:
+                thread = json.loads(line)["payload"].get("session_id")
+            except Exception:
+                pass
+        if '"token_count"' in line:
+            try:
+                last = json.loads(line)["payload"]["info"]["total_token_usage"]["total_tokens"]
+            except Exception:
+                pass
+    if last is None:
+        continue
+    if thread is None:
+        orphan += last
+    else:
+        per_thread[thread] = max(per_thread.get(thread, 0), last)
+codex_tok = sum(per_thread.values()) + orphan
+if codex_tok == sources["codex"]["tokens"]:
+    ok(f"codex: 按线程去重后 tokens 精确 {codex_tok:,}（{len(per_thread)} 个线程）")
+else:
+    fail("codex: tokens", f"API {sources['codex']['tokens']:,} / 重算 {codex_tok:,}")
+
+recomputed_total = sqlite_token_sum + codex_tok
+api_total_tok = state["totals"]["tokens"]
+if recomputed_total == api_total_tok:
+    ok(f"tokens 总量一致 {api_total_tok:,}")
+elif token_drift and recomputed_total > api_total_tok:
+    drift("tokens 总量快照偏小", f"API {api_total_tok:,} / 现在 {recomputed_total:,}")
+else:
+    fail("tokens 总量", f"API {api_total_tok:,} / 重算 {recomputed_total:,}")
+
 measured = [s for s in sessions if s["workspace_state"] == "measured"]
 print(f"重新测量 {len(measured)} 个目录…", flush=True)
 import concurrent.futures

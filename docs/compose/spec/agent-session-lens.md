@@ -77,10 +77,10 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
   "scanning": false,
   "scanned_at": 1796870813644,
   "duration_ms": 4210,
-  "totals": { "sessions": 2681, "payload_bytes": 0, "store_bytes": 0, "workspace_bytes": 0 },
+  "totals": { "sessions": 2681, "payload_bytes": 0, "store_bytes": 0, "workspace_bytes": 0, "tokens": 0 },
   "sources": [ { "id": "opencode", "label": "opencode", "kind": "sqlite",
                  "root": "C:\\...\\opencode.db", "status": "ok",
-                 "sessions": 534, "db_bytes": 1281600000, "payload_bytes": 133632000,
+                 "sessions": 534, "db_bytes": 1281600000, "payload_bytes": 133632000, "tokens": 0,
                  "workspace_bytes": 0, "note": null } ],
   "sessions": [
     { "id": "ses_ffe5f330f57cbffe", "source": "mimocode",
@@ -90,7 +90,7 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
       "messages": 1358, "parts": 7300,
       "payload_bytes": 13504304, "store_bytes": 34750000, "workspace_bytes": 812000,
       "workspace_state": "measured", "workspace_measured_at": 1796870813644,
-      "models": ["claude-opus-4-8"], "tokens": 1234567,
+      "models": ["claude-opus-4-8"], "tokens": 1234567, "thread_id": null,
       "archived": false, "parent_id": null,
       "breakdown": { "tool": 11200000, "text": 1200000, "reasoning": 70000, "file": 0 },
       "locator": "C:\\Users\\hover\\.local\\share\\mimocode\\mimocode.db" }
@@ -104,7 +104,8 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
 - `store_bytes`：会话在源存储里的实际占地。JSONL 源精确（就是文件字节数，Codex 为压缩后大小）；SQLite 源为“整库字节 × 该会话 payload 占比”，属估算，UI 必须标注。整库字节含 `-wal`。
 - `workspace_bytes`：`directory` 递归大小。`workspace_state` 取值 `measured` / `shared`（同一目录已被别的会话计入，本会话显示 0 但标记为共享）/ `denied`（无权限、或是盘符根目录、或文件数超 150 万）/ `pending`。
 - `workspace_measured_at`：该体积的测量时刻。工作区有 6 小时缓存，界面必须显示"统计于 N 前"，否则用户会把旧值当成现值。
-- `tokens`：SQLite 源取 `message.data.tokens` 的 input+output+reasoning 之和；Codex 取最后一个 `token_count` 的累计值；Gemini / Claude 为 null。
+- `tokens`：SQLite 源取 `message.data.tokens` 的 input+output+reasoning 之和；Codex 取最后一个 `token_count` 的值，**该值是线程累计而非本文件增量**（同一线程被切成多个 rollout 时分段会重复），所以汇总必须按 `thread_id` 去重；Gemini / Claude 为 null。
+- `thread_id`：Codex 取首行 `session_meta.payload.session_id`，其余源为 null。`totals.tokens` 由各源汇总值相加，Codex 部分已按线程取最大值。
 - `id`：SQLite 源用会话主键；JSONL 源用**相对数据源根目录的路径**（去扩展名），这是唯一能保证跨文件唯一的选择。
 
 ### S2.4 空间口径与去重

@@ -1,6 +1,7 @@
 import { SOURCE_IDS, sourceMeta } from "@/lib/sources";
-import { formatBytes, formatDuration } from "@/lib/format";
-import { StatusDot, statusText } from "@/components/source-badge";
+import { formatBytes, formatDuration, formatPercent, formatTokens } from "@/lib/format";
+import { StatusDot } from "@/components/source-badge";
+import { cn } from "@/lib/utils";
 import type { SourceSummary } from "@/types";
 
 export function SourceStrip({ sources }: { sources: SourceSummary[] }) {
@@ -12,58 +13,64 @@ export function SourceStrip({ sources }: { sources: SourceSummary[] }) {
 
   const healthy = ordered.filter((source) => source.status === "ok").length;
   const totalPayload = ordered.reduce((sum, source) => sum + source.payload_bytes, 0);
+  const totalTokens = ordered.reduce((sum, source) => sum + (source.tokens ?? 0), 0);
 
   return (
-    <section aria-label="数据源状态" className="border border-border bg-panel">
-      <div className="flex items-center justify-between border-b border-border px-3 py-1.5">
-        <span className="font-mono text-[9.5px] tracking-[0.14em] text-subtle">数据源</span>
-        <span className="font-mono text-[9.5px] text-subtle">
-          <span className="tabular-nums">{healthy}</span>/{ordered.length} 正常 · 正文合计{" "}
-          <span className="tabular-nums text-muted-foreground">{formatBytes(totalPayload)}</span>
+    <section aria-label="数据源状态" className="rounded-lg bg-panel shadow-elev1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2.5">
+        <h2 className="text-[12.5px] font-medium tracking-[0.02em] text-foreground">数据源</h2>
+        <span className="text-[11px] text-subtle">
+          <span className="tnum">{healthy}</span>/{ordered.length} 正常
+        </span>
+        <span className="ml-auto flex items-center gap-3 text-[11px] text-subtle">
+          <span>
+            正文合计{" "}
+            <span className="tnum font-medium text-muted-foreground">{formatBytes(totalPayload)}</span>
+          </span>
+          <span className="text-border-strong">·</span>
+          <span>
+            Token 合计{" "}
+            <span className="tnum font-medium text-muted-foreground">{formatTokens(totalTokens)}</span>
+          </span>
         </span>
       </div>
 
-      <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-1 gap-2 px-3 pb-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {ordered.map((source) => {
           const meta = sourceMeta(source.id);
           const healthySource = source.status === "ok";
+          const share = formatPercent(source.payload_bytes, totalPayload);
           return (
             <div
               key={source.id}
-              className="min-w-0 bg-panel px-3 py-2"
+              className={cn(
+                "min-w-0 rounded-md bg-panel-2/60 px-2.5 py-2 transition-colors",
+                "hover:bg-panel-2",
+              )}
               title={source.note ?? source.root}
             >
               <div className="flex items-center gap-1.5">
                 <StatusDot status={source.status} />
-                <span className="truncate font-mono text-[11px] text-foreground">
-                  {source.label || meta.label}
+                <span className="truncate text-[11.5px] font-medium text-foreground">
+                  {meta.label}
                 </span>
-                <span className="ml-auto shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                <span className="ml-auto shrink-0 text-[12.5px] font-medium tabular-nums text-foreground">
                   {source.sessions}
                 </span>
               </div>
 
-              <div className="mt-1 flex items-baseline justify-between gap-2 font-mono text-[10px]">
-                <span className="tabular-nums text-foreground/85">
-                  {formatBytes(source.payload_bytes)}
-                </span>
-                <span
-                  className={
-                    source.status === "error"
-                      ? "text-bad"
-                      : source.status === "ok"
-                        ? "text-subtle"
-                        : "text-subtle"
-                  }
-                >
-                  {statusText(source.status)}
-                </span>
+              <div className="mt-1 flex items-baseline gap-1.5 text-[11px]">
+                <span className="tnum text-muted-foreground">{formatBytes(source.payload_bytes)}</span>
+                <span className="tnum text-subtle">{share}</span>
+                {source.tokens > 0 ? (
+                  <span className="tnum ml-auto shrink-0 text-signal/90">
+                    {formatTokens(source.tokens)} token
+                  </span>
+                ) : null}
               </div>
 
-              <div className="mt-0.5 truncate font-mono text-[9.5px] text-subtle" title={source.root}>
-                {healthySource
-                  ? `${meta.kind} · ${formatDuration(source.elapsed_ms)}`
-                  : source.root}
+              <div className="mt-0.5 truncate text-[11px] text-subtle" title={source.root}>
+                {healthySource ? `${meta.kind} · ${formatDuration(source.elapsed_ms)}` : source.root}
               </div>
             </div>
           );
@@ -75,14 +82,17 @@ export function SourceStrip({ sources }: { sources: SourceSummary[] }) {
 
 export function SourceStripSkeleton() {
   return (
-    <div className="border border-border bg-panel">
-      <div className="h-7 border-b border-border" />
-      <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+    <div className="rounded-lg bg-panel shadow-elev1">
+      <div className="flex items-center gap-3 px-4 pt-3 pb-2.5">
+        <span className="h-3.5 w-16 animate-pulse rounded-sm bg-panel-2" />
+        <span className="ml-auto h-3 w-40 animate-pulse rounded-sm bg-panel-2" />
+      </div>
+      <div className="grid grid-cols-1 gap-2 px-3 pb-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {SOURCE_IDS.map((id) => (
-          <div key={id} className="bg-panel px-3 py-2">
-            <div className="h-2.5 w-20 animate-pulse rounded-sm bg-panel-2" />
-            <div className="mt-2 h-2.5 w-14 animate-pulse rounded-sm bg-panel-2" />
-            <div className="mt-1.5 h-2 w-24 animate-pulse rounded-sm bg-panel-2" />
+          <div key={id} className="rounded-md bg-panel-2/60 px-2.5 py-2">
+            <div className="h-3.5 w-20 animate-pulse rounded-sm bg-panel-3" />
+            <div className="mt-1.5 h-3 w-14 animate-pulse rounded-sm bg-panel-3" />
+            <div className="mt-1 h-3 w-24 animate-pulse rounded-sm bg-panel-3" />
           </div>
         ))}
       </div>

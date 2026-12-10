@@ -18,6 +18,8 @@ pub struct Totals {
     pub payload_bytes: u64,
     pub store_bytes: u64,
     pub workspace_bytes: u64,
+    /// 累计 token。Codex 的分段记录的是线程累计值，这里已按线程去重。
+    pub tokens: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -31,6 +33,7 @@ pub struct SourceSummary {
     pub db_bytes: u64,
     pub payload_bytes: u64,
     pub workspace_bytes: u64,
+    pub tokens: u64,
     pub elapsed_ms: u64,
     pub note: Option<String>,
 }
@@ -47,6 +50,7 @@ impl SourceSummary {
             db_bytes: 0,
             payload_bytes: 0,
             workspace_bytes: 0,
+            tokens: 0,
             elapsed_ms: 0,
             note: None,
         }
@@ -80,6 +84,9 @@ pub struct SessionRecord {
     pub workspace_measured_at: Option<i64>,
     pub models: Vec<String>,
     pub tokens: Option<u64>,
+    /// JSONL 源里同一 agent 线程可能是多个文件（Codex 的 rollout 分段），
+    /// 靠它才能把「线程累计 token」去重。
+    pub thread_id: Option<String>,
     pub archived: bool,
     pub parent_id: Option<String>,
     pub breakdown: Breakdown,
@@ -104,6 +111,7 @@ impl SessionRecord {
             workspace_measured_at: None,
             models: Vec::new(),
             tokens: None,
+            thread_id: None,
             archived: false,
             parent_id: None,
             breakdown: Breakdown::default(),

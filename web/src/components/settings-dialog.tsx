@@ -89,7 +89,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[560px]">
+      <DialogContent className="sm:max-w-[580px]">
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
           <DialogDescription>
@@ -98,24 +98,24 @@ export function SettingsDialog({
         </DialogHeader>
 
         <div className="max-h-[68vh] overflow-y-auto">
-          <div className="border-b border-border px-4 py-3">
-            <div className="flex items-start gap-3">
+          <div className="px-5 py-4 shadow-[inset_0_-1px_0_var(--hair)]">
+            <div className="flex items-start gap-4">
               <div className="min-w-0">
-                <label
-                  htmlFor="autostart-switch"
-                  className="block text-[12px] font-medium text-foreground"
-                >
+                <label htmlFor="autostart-switch" className="block text-[13px] font-medium text-foreground">
                   开机自启
                 </label>
-                <p className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
+                <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">
                   登录时通过 HKCU 的 Run 键自动启动，启动后延迟 15 秒再扫描，避开登录瞬间的磁盘争抢。
                 </p>
-                <p className="mt-1 font-mono text-[9.5px] text-subtle">
-                  注册表值名 {autostart?.task ?? "AgentSessionLens"}
+                <p className="mt-1.5 text-[11px] text-subtle">
+                  注册表值名{" "}
+                  <span className="font-mono text-muted-foreground">
+                    {autostart?.task ?? "AgentSessionLens"}
+                  </span>
                 </p>
               </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2 pt-0.5">
-                <span className="font-mono text-[9.5px] text-subtle">
+              <div className="ml-auto flex shrink-0 items-center gap-2.5 pt-0.5">
+                <span className="text-[11px] text-subtle">
                   {loading ? "读取中" : autostart?.enabled ? "已启用" : "未启用"}
                 </span>
                 <Switch
@@ -129,64 +129,67 @@ export function SettingsDialog({
             </div>
 
             {detail ? (
-              <div className="mt-2 border border-bad/35 bg-bad/[0.07] px-2 py-1.5">
-                <div className="flex items-center gap-1.5 font-mono text-[9.5px] text-bad">
-                  <TriangleAlert className="size-3" />
+              <div className="mt-3 rounded-md bg-bad/10 px-3 py-2">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-bad">
+                  <TriangleAlert className="size-3.5" />
                   变更失败，后端返回：
                 </div>
-                <pre className="mt-1 max-h-28 overflow-auto font-mono text-[10px] leading-snug whitespace-pre-wrap text-foreground">
+                <pre className="mt-1.5 max-h-28 overflow-auto text-[11.5px] leading-snug whitespace-pre-wrap text-foreground">
                   {detail}
                 </pre>
               </div>
             ) : null}
 
             {loadError ? (
-              <p className="mt-2 font-mono text-[10px] text-bad">读取自启状态失败：{loadError}</p>
+              <p className="mt-2 text-[11.5px] text-bad">读取自启状态失败：{loadError}</p>
             ) : null}
           </div>
 
-          <div className="px-4 py-3">
-            <div className="flex items-baseline justify-between">
-              <span className="font-mono text-[9.5px] tracking-[0.14em] text-subtle">
+          <div className="px-5 py-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="text-[11.5px] font-semibold tracking-[0.08em] text-foreground">
                 数据源路径
-              </span>
-              <span className="font-mono text-[9px] text-subtle">
+              </h3>
+              <span className="text-[11px] text-subtle">
                 {scanning ? "扫描中…" : `上次扫描 ${durationMs ? formatDuration(durationMs) : "—"}`}
               </span>
             </div>
 
-            <ul className="mt-1.5 space-y-px">
+            <ul className="mt-2.5 space-y-1">
               {ordered.map((source) => {
                 const meta = sourceMeta(source.id);
                 return (
-                  <li key={source.id} className="bg-panel py-1.5">
-                    <div className="flex items-center gap-1.5">
+                  <li
+                    key={source.id}
+                    className="rounded-md bg-panel-2/60 px-2.5 py-2 transition-colors hover:bg-panel-2"
+                  >
+                    <div className="flex items-center gap-2">
                       <StatusDot status={source.status} />
-                      <span className="font-mono text-[10.5px] text-foreground">{source.label}</span>
-                      <span className="font-mono text-[9px] text-subtle">{meta.kind}</span>
-                      <span className="ml-auto font-mono text-[9.5px] tabular-nums text-subtle">
+                      <span className="text-[12px] font-medium text-foreground">{meta.label}</span>
+                      <span className="text-[11px] text-subtle">{meta.kind}</span>
+                      <span className="ml-auto text-[11px] tabular-nums text-subtle">
                         {source.sessions} 会话 · {statusText(source.status)}
                       </span>
                     </div>
                     <div
-                      className="mt-0.5 font-mono text-[9.5px] leading-snug break-all text-muted-foreground"
+                      className="mt-1 font-mono text-[11px] leading-snug break-all text-muted-foreground"
                       title={source.root}
                     >
                       {source.root}
                     </div>
                     {source.note ? (
-                      <div className="mt-0.5 font-mono text-[9px] text-bad/90">{source.note}</div>
+                      <div className="mt-1 text-[11px] text-bad">{source.note}</div>
                     ) : null}
                   </li>
                 );
               })}
               {ordered.length === 0 ? (
-                <li className="py-2 font-mono text-[10px] text-subtle">尚未拿到数据源信息</li>
+                <li className="py-2 text-[11.5px] text-subtle">尚未拿到数据源信息</li>
               ) : null}
             </ul>
           </div>
 
-          <div className="border-t border-border px-4 py-2.5 text-[9.5px] leading-relaxed text-subtle">
+          <div className="px-5 pb-4 text-[11.5px] leading-relaxed text-subtle">
             所有数据均从本机读取，不联网。SQLite 源以只读模式打开，工作区体积为递归统计，
             同一目录只计一次。{mock ? " 当前为 DEV mock 数据。" : ""}
           </div>

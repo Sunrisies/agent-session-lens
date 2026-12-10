@@ -23,6 +23,7 @@ impl SourceScan {
     pub fn finish(mut self) -> Self {
         self.summary.sessions = self.sessions.len();
         self.summary.payload_bytes = self.sessions.iter().map(|s| s.payload_bytes).sum();
+        self.summary.tokens = self.sessions.iter().filter_map(|s| s.tokens).sum();
         if self.summary.status == "missing" && !self.sessions.is_empty() {
             self.summary.status = "ok".to_string();
         }

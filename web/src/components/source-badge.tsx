@@ -8,16 +8,16 @@ export function SourceBadge({ id, className }: { id: string; className?: string 
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-sm border px-1.5 py-px font-mono text-[10px] leading-4 whitespace-nowrap",
+        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-4 whitespace-nowrap",
         className,
       )}
       style={{
         color,
         backgroundColor: sourceSoftColor(id),
-        borderColor: `color-mix(in oklab, ${color} 30%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${color} 32%, transparent)`,
       }}
     >
-      <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
       {sourceLabel(id)}
     </span>
   );
@@ -36,23 +36,23 @@ export function statusText(status: string): string {
 
 export function StatusDot({ status, className }: { status: SourceStatus | string; className?: string }) {
   if (status === "ok") {
-    return <span className={cn("size-1.5 shrink-0 rounded-full bg-ok", className)} aria-hidden />;
+    return <span className={cn("size-2 shrink-0 rounded-full bg-ok", className)} aria-hidden />;
   }
   if (status === "error") {
     return (
       <span
-        className={cn("size-1.5 shrink-0 rounded-full bg-bad", className)}
+        className={cn("size-2 shrink-0 rounded-full bg-bad", className)}
         style={{ boxShadow: "0 0 0 2px color-mix(in oklab, var(--bad) 22%, transparent)" }}
         aria-hidden
       />
     );
   }
   if (status === "empty") {
-    return <span className={cn("size-1.5 shrink-0 rounded-full bg-idle", className)} aria-hidden />;
+    return <span className={cn("size-2 shrink-0 rounded-full bg-idle", className)} aria-hidden />;
   }
   return (
     <span
-      className={cn("size-2 shrink-0 rounded-full border border-dashed border-idle", className)}
+      className={cn("size-2.5 shrink-0 rounded-full border border-dashed border-idle", className)}
       aria-hidden
     />
   );
@@ -73,10 +73,10 @@ export function Marker({
     <span
       title={title}
       className={cn(
-        "inline-flex shrink-0 items-center rounded-sm border px-1 text-[9.5px] leading-4 font-medium whitespace-nowrap",
+        "inline-flex shrink-0 items-center rounded-full px-1.5 text-[11px] leading-4 font-medium whitespace-nowrap",
         tone === "signal"
-          ? "border-signal/35 bg-signal/10 text-signal"
-          : "border-border text-subtle",
+          ? "bg-signal/15 text-signal"
+          : "bg-panel-2 text-subtle",
         className,
       )}
     >

@@ -27,17 +27,17 @@ function SheetOverlay({
   return (
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
-      className={cn("fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px]", className)}
+      className={cn("fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]", className)}
       {...props}
     />
   );
 }
 
-const sheetVariants = cva("fixed z-50 flex flex-col gap-0 bg-panel shadow-2xl outline-none", {
+const sheetVariants = cva("fixed z-50 flex flex-col gap-0 bg-panel shadow-elev2 outline-none", {
   variants: {
     side: {
-      right: "inset-y-0 right-0 h-full w-full border-l border-border sm:max-w-[480px]",
-      left: "inset-y-0 left-0 h-full w-full border-r border-border sm:max-w-[480px]",
+      right: "inset-y-0 right-0 h-full w-full sm:max-w-[480px]",
+      left: "inset-y-0 left-0 h-full w-full sm:max-w-[480px]",
       top: "inset-x-0 top-0 h-auto border-b border-border",
       bottom: "inset-x-0 bottom-0 h-auto border-t border-border",
     },
@@ -68,7 +68,7 @@ function SheetContent({
         {showCloseButton ? (
           <SheetPrimitive.Close
             data-slot="sheet-close"
-            className="absolute top-3 right-3 rounded-sm p-1 text-muted-foreground transition-colors hover:bg-panel-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
+            className="absolute top-3.5 right-3.5 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-panel-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
           >
             <X className="size-3.5" />
             <span className="sr-only">关闭</span>
@@ -91,7 +91,7 @@ function SheetTitle({ className, ...props }: React.ComponentProps<typeof SheetPr
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
-      className={cn("text-[13px] font-medium tracking-tight text-foreground", className)}
+      className={cn("text-[15.5px] font-semibold tracking-tight text-foreground", className)}
       {...props}
     />
   );
@@ -104,7 +104,7 @@ function SheetDescription({
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-[11px] text-muted-foreground", className)}
+      className={cn("text-[11.5px] text-muted-foreground", className)}
       {...props}
     />
   );

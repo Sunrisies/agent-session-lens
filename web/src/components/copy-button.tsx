@@ -37,19 +37,19 @@ export function CopyButton({
       onClick={() => void copy()}
       aria-label={`${label ?? "复制"}：${value}`}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-px font-mono text-[9.5px] transition-colors",
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] transition-colors",
         state === "failed"
-          ? "border-bad/40 text-bad"
-          : "border-border text-subtle hover:border-border-strong hover:text-foreground",
+          ? "bg-bad/12 text-bad"
+          : "bg-panel-2 text-subtle hover:bg-panel-3 hover:text-foreground",
         className,
       )}
     >
       {state === "copied" ? (
-        <Check className="size-2.5 text-ok" />
+        <Check className="size-3 text-ok" />
       ) : state === "failed" ? (
-        <TriangleAlert className="size-2.5" />
+        <TriangleAlert className="size-3" />
       ) : (
-        <Copy className="size-2.5" />
+        <Copy className="size-3" />
       )}
       <span>{text}</span>
     </button>

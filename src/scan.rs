@@ -76,6 +76,8 @@ pub fn scan_all(cache: &mut Cache) -> State {
         payload_bytes: sessions.iter().map(|s| s.payload_bytes).sum(),
         store_bytes: sessions.iter().map(|s| s.store_bytes).sum(),
         workspace_bytes: workspace_total,
+        // 用各源汇总值相加，而不是逐会话相加：Codex 的线程累计值已在源内去重。
+        tokens: sources.iter().map(|s| s.tokens).sum(),
     };
 
     // 缓存里存的是工作区体积算完之后的记录，这样下次启动可以直接拿缓存渲染首屏。
@@ -129,6 +131,7 @@ pub fn state_from_cache(cache: &Cache) -> State {
         payload_bytes: sessions.iter().map(|s| s.payload_bytes).sum(),
         store_bytes: sessions.iter().map(|s| s.store_bytes).sum(),
         workspace_bytes: sessions.iter().map(|s| s.workspace_bytes).sum(),
+        tokens: sources.iter().map(|s| s.tokens).sum(),
     };
 
     State {

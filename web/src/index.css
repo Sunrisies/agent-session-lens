@@ -6,16 +6,22 @@
    浅色：白底 + 冷灰阶，强调色压暗以保证对比度
    --------------------------------------------------------------------------- */
 :root {
-  --background: oklch(0.981 0.0015 265);
+  --background: oklch(0.972 0.002 265);
   --panel: oklch(1 0 0);
-  --panel-2: oklch(0.962 0.002 265);
+  --panel-2: oklch(0.964 0.002 265);
+  --panel-3: oklch(0.938 0.003 265);
+  --sunken: oklch(0.958 0.002 265);
   --foreground: oklch(0.208 0.006 265);
-  --muted-foreground: oklch(0.475 0.008 265);
-  --subtle: oklch(0.555 0.008 265);
-  --border: oklch(0.898 0.004 265);
-  --border-strong: oklch(0.838 0.005 265);
+  --muted-foreground: oklch(0.42 0.008 265);
+  --subtle: oklch(0.49 0.008 265);
+  --border: oklch(0.9 0.004 265);
+  --border-strong: oklch(0.836 0.005 265);
+  --hair: oklch(0.9 0.004 265 / 0.75);
 
-  --signal: oklch(0.545 0.125 62);
+  --elev-1: 0 1px 2px oklch(0.24 0.01 265 / 0.06), 0 1px 1px oklch(0.24 0.01 265 / 0.04);
+  --elev-2: 0 10px 28px -10px oklch(0.24 0.01 265 / 0.16), 0 2px 5px oklch(0.24 0.01 265 / 0.07);
+
+  --signal: oklch(0.495 0.125 62);
   --signal-foreground: oklch(0.99 0.01 62);
   --ok: oklch(0.53 0.125 152);
   --bad: oklch(0.535 0.185 25);
@@ -42,14 +48,20 @@
    深色（默认）：近黑底 + 中性灰阶 + 单一琥珀色强调
    --------------------------------------------------------------------------- */
 .dark {
-  --background: oklch(0.148 0.004 265);
-  --panel: oklch(0.186 0.005 265);
-  --panel-2: oklch(0.228 0.006 265);
-  --foreground: oklch(0.928 0.003 265);
-  --muted-foreground: oklch(0.665 0.008 265);
-  --subtle: oklch(0.577 0.008 265);
-  --border: oklch(0.272 0.007 265);
-  --border-strong: oklch(0.36 0.008 265);
+  --background: oklch(0.144 0.004 265);
+  --panel: oklch(0.198 0.005 265);
+  --panel-2: oklch(0.24 0.006 265);
+  --panel-3: oklch(0.272 0.007 265);
+  --sunken: oklch(0.166 0.004 265);
+  --foreground: oklch(0.938 0.003 265);
+  --muted-foreground: oklch(0.72 0.008 265);
+  --subtle: oklch(0.64 0.008 265);
+  --border: oklch(0.282 0.007 265);
+  --border-strong: oklch(0.372 0.008 265);
+  --hair: oklch(0.318 0.007 265 / 0.85);
+
+  --elev-1: 0 1px 2px oklch(0 0 0 / 0.34), inset 0 1px 0 oklch(1 0 0 / 0.035);
+  --elev-2: 0 14px 34px -14px oklch(0 0 0 / 0.62), 0 2px 6px oklch(0 0 0 / 0.3);
 
   --signal: oklch(0.802 0.135 74);
   --signal-foreground: oklch(0.2 0.03 74);
@@ -86,6 +98,9 @@
   --color-foreground: var(--foreground);
   --color-panel: var(--panel);
   --color-panel-2: var(--panel-2);
+  --color-panel-3: var(--panel-3);
+  --color-sunken: var(--sunken);
+  --color-hair: var(--hair);
   --color-subtle: var(--subtle);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
@@ -112,10 +127,14 @@
   --color-input: var(--border-strong);
   --color-ring: var(--signal);
 
-  --radius-sm: 2px;
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 6px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 13px;
+
+  /* 微阴影：面板靠背景层次 + 一层很浅的投影分开，不再每个盒子都描边 */
+  --shadow-elev1: var(--elev-1);
+  --shadow-elev2: var(--elev-2);
 }
 
 @layer base {
@@ -174,8 +193,10 @@
   background-color: var(--border);
 }
 
+/* 所有数字统一等宽，避免 hover / 刷新时列宽跳动 */
 @utility tnum {
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
 }
 
 /* ---------------------------------------------------------------------------

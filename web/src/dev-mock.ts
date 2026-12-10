@@ -231,7 +231,15 @@ function buildSessions(): SessionRecord[] {
         workspace_state: workspaceState,
         workspace_measured_at: workspaceState === "measured" ? now - Math.round(rand() * 5_000_000) : null,
         models,
-        tokens: isSqlite ? Math.round(payload / between(3.2, 4.6)) : null,
+        tokens: isSqlite
+          ? Math.round(payload / between(3.2, 4.6))
+          : profile.id === "codex"
+            ? Math.round(payload / between(1.9, 2.6))
+            : null,
+        thread_id:
+          profile.id === "codex"
+            ? `01a2${Math.floor(rand() * 0xffffffff).toString(16).padStart(8, "0")}`
+            : null,
         archived: rand() < 0.055,
         parent_id: rand() < 0.08 ? `ses_parent_${Math.floor(rand() * 1000)}` : null,
         breakdown: buildBreakdown(payload, profile),
@@ -274,6 +282,7 @@ const SOURCE_SUMMARIES: SourceSummary[] = [
     db_bytes: 194_000_000,
     payload_bytes: 0,
     workspace_bytes: 0,
+    tokens: 0,
     elapsed_ms: 320,
     note: null,
   },
@@ -287,6 +296,7 @@ const SOURCE_SUMMARIES: SourceSummary[] = [
     db_bytes: 1_281_600_000,
     payload_bytes: 0,
     workspace_bytes: 0,
+    tokens: 0,
     elapsed_ms: 640,
     note: null,
   },
@@ -300,6 +310,7 @@ const SOURCE_SUMMARIES: SourceSummary[] = [
     db_bytes: 0,
     payload_bytes: 0,
     workspace_bytes: 0,
+    tokens: 0,
     elapsed_ms: 2,
     note: "文件不存在",
   },
@@ -313,6 +324,7 @@ const SOURCE_SUMMARIES: SourceSummary[] = [
     db_bytes: 0,
     payload_bytes: 0,
     workspace_bytes: 0,
+    tokens: 0,
     elapsed_ms: 1180,
     note: null,
   },
@@ -326,6 +338,7 @@ const SOURCE_SUMMARIES: SourceSummary[] = [
     db_bytes: 0,
     payload_bytes: 0,
     workspace_bytes: 0,
+    tokens: 0,
     elapsed_ms: 410,
     note: null,
   },
@@ -339,17 +352,19 @@ const SOURCE_SUMMARIES: SourceSummary[] = [
     db_bytes: 0,
     payload_bytes: 0,
     workspace_bytes: 0,
+    tokens: 0,
     elapsed_ms: 4,
     note: "目录存在但没有会话文件",
   },
 ];
 
 function totals(sessions: SessionRecord[]): LensState["totals"] {
-  const total = { sessions: sessions.length, payload_bytes: 0, store_bytes: 0, workspace_bytes: 0 };
+  const total = { sessions: sessions.length, payload_bytes: 0, store_bytes: 0, workspace_bytes: 0, tokens: 0 };
   for (const s of sessions) {
     total.payload_bytes += s.payload_bytes;
     total.store_bytes += s.store_bytes;
     if (s.workspace_state === "measured") total.workspace_bytes += s.workspace_bytes;
+    total.tokens += s.tokens ?? 0;
   }
   return total;
 }
@@ -371,6 +386,7 @@ function snapshot(): LensState {
         (acc, s) => acc + (s.workspace_state === "measured" ? s.workspace_bytes : 0),
         0,
       ),
+      tokens: own.reduce((acc, s) => acc + (s.tokens ?? 0), 0),
     };
   });
 
