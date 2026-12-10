@@ -1,0 +1,85 @@
+# Agent 会话总览（agent-session-lens）
+
+把本机上所有 AI 编码 agent 的会话汇总到一张表：每个会话的正文体积、落盘占用、工作区大小、token 用量、创建时间，一眼看出谁在吃磁盘。
+
+只读、本地、不联网。扫描时以只读模式打开对方数据库，不写入任何数据源。
+
+![界面](docs/screenshot.png)
+
+## 支持的数据源
+
+| Agent | 存储位置 |
+|---|---|
+| mimocode / MiMo | `~/.local/share/mimocode/mimocode.db`（SQLite） |
+| opencode | `~/.local/share/opencode/opencode.db`（SQLite） |
+| kilo | `~/.local/share/kilo/kilo.db`（SQLite） |
+| Codex | `~/.codex/sessions/<年>/<月>/<日>/rollout-*.jsonl[.zst]` |
+| Gemini CLI | `~/.gemini/tmp/<项目>/chats/session-*.jsonl` |
+| Pi | `~/.pi/agent/sessions/<项目>/<时间>_<uuid>.jsonl` |
+| Qoder | `~/.qoder/projects/<slug>/<uuid>.jsonl` |
+| Cline | `<VS Code globalStorage>/saoudrizwan.claude-dev/tasks/<epoch_ms>/` |
+| Claude Code | `~/.claude/projects/<slug>/<uuid>.jsonl` |
+
+前三个共用同一套 opencode 系 schema，因此共用一个适配器。找不到的源会显示为「未发现」并给出期望路径，不会静默隐藏。
+
+## 三个体积口径（互不重叠）
+
+- **对话正文**：会话内容的精确字节。SQLite 源是 `message.data + part.data`；Codex 的 `.zst` 取解压后字节。
+- **实际落盘**：JSONL 源就是文件大小（Codex 为压缩后大小）；SQLite 源因为整库被所有会话共享、物理上无法拆分，按「整库 × 该会话正文占比」分摊，属估算。
+- **工作区占用**：会话工作目录的递归大小。同一路径只计一次，其余会话标记为共享。
+
+## token 口径
+
+- SQLite 源：会话内每条 message 的 `input + output + reasoning`
+- Pi / Cline：各自按每条回复、每轮对话记录的用量
+- Codex：rollout 结束时写下的**线程累计值**。同一线程会被切成多个 rollout 文件，直接相加会高估约 3 倍，因此汇总时按 `thread_id` 取最大值
+- Gemini / Qoder / Claude：这些来源本身不记录 token，界面会写明
+
+## 运行
+
+从 Releases 下载对应平台的压缩包，解压后直接运行单个可执行文件（约 3 MB，前端已内嵌，不需要额外文件）：
+
+```bash
+./agent-session-lens            # 启动并打开浏览器，默认 http://127.0.0.1:7878/
+./agent-session-lens --port 8000 --no-open
+./agent-session-lens --once     # 扫描一次，结果以 JSON 打到 stdout
+./agent-session-lens --install-autostart   # 开机自启（Windows 注册表 / Linux XDG / macOS LaunchAgent）
+./agent-session-lens --remove-autostart
+```
+
+首次启动会全量扫描（会话正文、数据库体积、工作区目录），本机 2800 个会话约 1～2 分钟；结果写入缓存，之后启动秒开，后台每 5 分钟增量重扫。
+
+## 从源码构建
+
+需要 Rust 1.85+ 与 Node 20+：
+
+```bash
+cd web && npm ci && npm run build && cd ..
+cargo build --release
+```
+
+`build.rs` 会把前端产物嵌入二进制；如果 `web/dist` 不存在，它会自动执行 `npm install && npm run build`（设 `ASL_SKIP_WEB_BUILD=1` 可跳过）。
+
+Rust 依赖只有四个：`rusqlite`（bundled SQLite）、`serde`、`serde_json`、`zstd`。HTTP 服务用标准库自己写，没有 tokio / axum。
+
+## 跨平台构建
+
+`.github/workflows/release.yml` 会构建 6 个目标：
+
+| 目标 | 适用 |
+|---|---|
+| `linux-x64` | 普通 x86_64 Linux |
+| `linux-arm64` | 树莓派 64 位系统 / arm64 服务器 |
+| `linux-armv7` | 树莓派 32 位系统 |
+| `macos-arm64` | Apple Silicon |
+| `macos-x64` | Intel Mac |
+| `windows-x64` | Windows |
+
+arm 目标用 `cross` 交叉编译。打 `v*` 标签会自动创建 Release 并附上全部产物。
+
+## 已知限制
+
+- **未支持**：Cursor、GitHub Copilot Chat、腾讯 coding-copilot、kilo-code 扩展（VS Code 版）。这些的会话存在 VS Code 的 `state.vscdb` / globalStorage 里，格式未逆向。
+- Windows 产物依赖 MSVC 运行时（`VCRUNTIME140.dll`），常规系统都有；需要完全零依赖可自行加 `+crt-static` 编译。
+- 工作区体积有 6 小时缓存，详情里会显示「统计于 N 前」；未成功统计的目录 30 分钟后重试。
+- macOS 的 LaunchAgent 与 `open` 分支未在真机验证过，Linux 与 Windows 已实测。
