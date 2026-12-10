@@ -32,6 +32,9 @@
   --src-kilo: oklch(0.545 0.115 118);
   --src-codex: oklch(0.475 0.15 342);
   --src-gemini: oklch(0.505 0.14 296);
+  --src-pi: oklch(0.56 0.12 62);
+  --src-qoder: oklch(0.53 0.13 318);
+  --src-cline: oklch(0.55 0.12 205);
   --src-claude: oklch(0.55 0.145 24);
 
   --src-mimocode-soft: oklch(0.5 0.135 252 / 0.1);
@@ -39,6 +42,9 @@
   --src-kilo-soft: oklch(0.545 0.115 118 / 0.1);
   --src-codex-soft: oklch(0.475 0.15 342 / 0.1);
   --src-gemini-soft: oklch(0.505 0.14 296 / 0.1);
+  --src-pi-soft: oklch(0.56 0.12 62 / 0.1);
+  --src-qoder-soft: oklch(0.53 0.13 318 / 0.1);
+  --src-cline-soft: oklch(0.55 0.12 205 / 0.1);
   --src-claude-soft: oklch(0.55 0.145 24 / 0.1);
 
   color-scheme: light;
@@ -74,6 +80,9 @@
   --src-kilo: oklch(0.795 0.115 118);
   --src-codex: oklch(0.695 0.14 342);
   --src-gemini: oklch(0.715 0.13 296);
+  --src-pi: oklch(0.79 0.115 62);
+  --src-qoder: oklch(0.75 0.12 318);
+  --src-cline: oklch(0.78 0.11 205);
   --src-claude: oklch(0.735 0.13 24);
 
   --src-mimocode-soft: oklch(0.715 0.125 252 / 0.14);
@@ -81,6 +90,9 @@
   --src-kilo-soft: oklch(0.795 0.115 118 / 0.14);
   --src-codex-soft: oklch(0.695 0.14 342 / 0.14);
   --src-gemini-soft: oklch(0.715 0.13 296 / 0.14);
+  --src-pi-soft: oklch(0.79 0.115 62 / 0.14);
+  --src-qoder-soft: oklch(0.75 0.12 318 / 0.14);
+  --src-cline-soft: oklch(0.78 0.11 205 / 0.14);
   --src-claude-soft: oklch(0.735 0.13 24 / 0.14);
 
   color-scheme: dark;

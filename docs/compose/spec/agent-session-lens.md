@@ -63,6 +63,9 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
 | `kilo` | `~/.local/share/kilo/kilo.db` | SQLite（同 schema） |
 | `codex` | `~/.codex/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl[.zst]` | JSONL |
 | `gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | JSONL（`$set` 增量补丁格式） |
+| `pi` | `~/.pi/agent/sessions/<slug>/<时间>_<uuid>.jsonl` | JSONL |
+| `qoder` | `~/.qoder/projects/<slug>/<uuid>.jsonl` | JSONL |
+| `cline` | `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\tasks\<epoch_ms>\`（3 个 JSON 文件） | JSON 目录 |
 | `claude` | `~/.claude/projects/<slug>/<uuid>.jsonl` | JSONL |
 
 只读保证：SQLite 一律以 `file:<path>?mode=ro` 打开并设 `busy_timeout=2000`。读取方不应写对方的库；若因 WAL 恢复失败则降级为该源 `error`，不重试写入。
@@ -189,6 +192,7 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 - [x] T8: 缓存与增量刷新 — acceptance: 二次启动 `duration_ms` 明显低于首次，`/api/state?since=` 在无变化时返回 `unchanged` (covers: S2.6) (depends: T7)
 - [x] T9: 前端汇总卡片、会话表格（排序/搜索/按源筛选）、详情面板与体积可视化 — acceptance: 能按 payload 降序排列并看到各源占比，点击行打开详情 (covers: S2.3, S2.4)
 - [x] T10: 开机自启开关（后端 + 设置面板） — acceptance: 开关打开后 `reg query ...Run /v AgentSessionLens` 退出码为 0，关闭后该值不存在 (covers: S2.8)
+- [x] T12: 补齐 Pi / Qoder / Cline 三个源 — acceptance: 各自会话数与文件数一致，Pi/Cline 的 token 与独立重算相等 (covers: S2.2, S2.5)
 - [x] T11: 解析器单元测试 + 真实环境自检 — acceptance: `cargo test` 全绿；release 构建后用浏览器实走一遍主流程并记录证据
 
 ## Journey log
@@ -205,3 +209,6 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 - 交付后做了一次独立数据核对（`verify_accuracy.py`）：用 Python 直接读原始数据源重算，与工具输出逐条比对。口径本身是正确的（SQLite 逐会话字节/条数/tokens 精确、Codex 解压字节与时间戳零误差、128 个工作区目录逐个吻合），但抓到三个真问题：①`denied` 结果被缓存 6 小时，导致一个完全可读的目录（548,555 个小文件 / 30.8 MB）长期显示“未统计”；②40 万文件的上限过低，正好把这种碎文件目录挡在外面；③`build.rs` 没有声明 `web/dist` 为依赖，前端产物换哈希后 `cargo build` 直接报“找不到文件”。三处都已修复，文件上限提到 150 万。
 - 核对过程反复踩到的教训：**快照类工具的数字永远比“现在”旧**。本对话每分钟都在往 mimocode.db 写，任何对比都会差几 MB。正确做法是区分“快照后被写入导致的增长”和“算错”，而不是拿绝对相等当判据。
 - 顺带把工作区的新鲜度暴露出来（`workspace_measured_at`）：6 小时缓存下，用户看到 5.07 GB 时需要知道这是 5 分钟前量的还是 5 小时前量的。
+- 用户指出漏了「pi agent 这种」。去扫机器才发现真正的问题是**源清单是写死的**：本机还有 `~/.pi`（97 会话 / 1.10 亿→11 亿 token）、`~/.qoder/projects`（16 会话）、Cline 的 VS Code globalStorage（51 个任务 / 2.15 亿 token）。三个都已接入，源从 6 个变 9 个（2844 个会话）。
+- Cline 的 `~/.cline/data/db/sessions.db` 是空的，真正的任务在 `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\tasks\`；同一个 agent 可能有多套存储，判断「有没有数据」不能只看一个路径。
+- 仍未支持：Copilot（github.copilot-chat 32.9 MB）、kilo-code 扩展（15.7 MB）、腾讯 coding-copilot（11.5 MB）都存在 VS Code 的 state.vscdb / globalStorage 里，Cursor 的会话也在 state.vscdb 的 JSON blob 中。README/文档里如实标注，不假装覆盖。

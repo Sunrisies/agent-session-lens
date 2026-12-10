@@ -1,9 +1,12 @@
 use crate::model::{SessionRecord, SourceSummary};
 
 pub mod claude;
+pub mod cline;
 pub mod codex;
 pub mod gemini;
 pub mod opencode;
+pub mod pi;
+pub mod qoder;
 
 pub struct SourceScan {
     pub summary: SourceSummary,

@@ -197,7 +197,7 @@ export function KpiCards({ state }: { state: LensState }) {
 
       <Card
         label="Token 总量"
-        hint="SQLite 源取会话内每条 message 的 input + output + reasoning 之和；Codex 取 rollout 结束时的线程累计值，同一线程的多个文件只计一次。其余来源不记录 token，因此总量不含它们。"
+        hint="SQLite 源取会话内每条 message 的 input + output + reasoning 之和；Pi、Cline 取每条回复/回合记录的用量；Codex 取 rollout 结束时的线程累计值，同一线程的多个文件只计一次。Gemini、Qoder、Claude 不记录 token，总量不含它们。"
         aside={`精确 ${formatInt(totals.tokens)}`}
         className="sm:col-span-2 xl:col-span-2 2xl:col-span-1"
       >

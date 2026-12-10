@@ -11,6 +11,9 @@ export const SOURCES: SourceMeta[] = [
   { id: "kilo", label: "kilo", kind: "sqlite" },
   { id: "codex", label: "Codex", kind: "jsonl" },
   { id: "gemini", label: "Gemini CLI", kind: "jsonl" },
+  { id: "pi", label: "Pi", kind: "jsonl" },
+  { id: "qoder", label: "Qoder", kind: "jsonl" },
+  { id: "cline", label: "Cline", kind: "jsonl" },
   { id: "claude", label: "Claude Code", kind: "jsonl" },
 ];
 

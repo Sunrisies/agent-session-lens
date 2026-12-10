@@ -43,6 +43,30 @@ pub fn scan_all(cache: &mut Cache) -> State {
         || adapters::gemini::scan(&gemini_root),
     ));
 
+    let pi_root = paths::pi_root();
+    scans.push(cached_or_scan(
+        cache,
+        "pi",
+        &dir_fingerprint(&pi_root),
+        || adapters::pi::scan(&pi_root),
+    ));
+
+    let qoder_root = paths::qoder_root();
+    scans.push(cached_or_scan(
+        cache,
+        "qoder",
+        &dir_fingerprint(&qoder_root),
+        || adapters::qoder::scan(&qoder_root),
+    ));
+
+    let cline_root = paths::cline_root();
+    scans.push(cached_or_scan(
+        cache,
+        "cline",
+        &dir_fingerprint(&cline_root),
+        || adapters::cline::scan(&cline_root),
+    ));
+
     let claude_root = paths::claude_root();
     scans.push(cached_or_scan(
         cache,

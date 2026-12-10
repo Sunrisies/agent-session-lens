@@ -296,6 +296,10 @@ export function SessionDetailSheet({
                         </>
                       ) : isSqliteSource(session.source) ? (
                         "会话内每条 message 的 input + output + reasoning 求和。"
+                      ) : session.source === "pi" ? (
+                        "该来源按每条回复记录 token，本会话累计。"
+                      ) : session.source === "cline" ? (
+                        "该来源按每轮对话记录 prompt + completion，本会话累计。"
                       ) : (
                         "该来源不记录 token。"
                       )}

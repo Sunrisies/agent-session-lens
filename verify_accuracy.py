@@ -207,11 +207,27 @@ def rel_of(path):
     return rel
 
 
-bad = [p for p in files if rel_of(p) not in api or api[rel_of(p)]["store_bytes"] != os.path.getsize(p)]
-if bad:
-    fail("codex: store_bytes", f"{len(bad)} 个文件对不上，例 {[rel_of(p) for p in bad[:2]]}")
+store_bad, store_grown = [], []
+for path in files:
+    s = api.get(rel_of(path))
+    if s is None:
+        store_bad.append((rel_of(path), "缺失"))
+        continue
+    size = os.path.getsize(path)
+    if s["store_bytes"] == size:
+        continue
+    # 正在写入的 rollout 会在快照之后继续变大，属可解释漂移
+    if size > s["store_bytes"] and os.path.getmtime(path) * 1000 >= scanned_at:
+        store_grown.append(rel_of(path))
+    else:
+        store_bad.append((rel_of(path), s["store_bytes"], size))
+if store_bad:
+    fail("codex: store_bytes", f"{len(store_bad)} 个文件对不上 {store_bad[:2]}")
 else:
-    ok("codex: 每个文件的落盘字节精确")
+    ok(
+        "codex: 每个文件的落盘字节精确",
+        f"{len(store_grown)} 个文件在快照后仍在写入而变大" if store_grown else "",
+    )
 
 
 def decompressed(path):
@@ -230,8 +246,18 @@ def decompressed(path):
 
 zst = sorted([p for p in files if p.endswith(".zst")], key=os.path.getsize, reverse=True)
 sample = zst[:6] + [p for p in files if not p.endswith(".zst")]
-bad = [(rel_of(p), api[rel_of(p)]["payload_bytes"], decompressed(p)) for p in sample if rel_of(p) in api]
-bad = [b for b in bad if b[1] != b[2]]
+bad, grown = [], []
+for path in sample:
+    rel = rel_of(path)
+    if rel not in api:
+        continue
+    got, real = api[rel]["payload_bytes"], decompressed(path)
+    if got == real:
+        continue
+    if real > got and os.path.getmtime(path) * 1000 >= scanned_at:
+        grown.append(rel)
+    else:
+        bad.append((rel, got, real))
 if bad:
     fail(f"codex: 解压后正文字节（抽样 {len(sample)}）", f"{len(bad)} 处 {bad[:2]}")
 else:
@@ -267,7 +293,6 @@ if cfiles == len(by_src["claude"]):
 else:
     fail("claude", f"{cfiles} vs {len(by_src['claude'])}")
 
-# ---------------- 工作区 ----------------
 # ---------------- 累计 token ----------------
 sqlite_token_sum = 0
 token_drift = False
@@ -342,20 +367,19 @@ for path in tok_files:
     else:
         per_thread[thread] = max(per_thread.get(thread, 0), last)
 codex_tok = sum(per_thread.values()) + orphan
+codex_active = any(os.path.getmtime(p) * 1000 >= scanned_at for p in tok_files)
 if codex_tok == sources["codex"]["tokens"]:
     ok(f"codex: 按线程去重后 tokens 精确 {codex_tok:,}（{len(per_thread)} 个线程）")
+elif codex_active and codex_tok > sources["codex"]["tokens"]:
+    drift(
+        "codex: tokens 快照偏小",
+        f"API {sources['codex']['tokens']:,} / 现在 {codex_tok:,}（有 rollout 仍在写入）",
+    )
 else:
     fail("codex: tokens", f"API {sources['codex']['tokens']:,} / 重算 {codex_tok:,}")
 
-recomputed_total = sqlite_token_sum + codex_tok
-api_total_tok = state["totals"]["tokens"]
-if recomputed_total == api_total_tok:
-    ok(f"tokens 总量一致 {api_total_tok:,}")
-elif token_drift and recomputed_total > api_total_tok:
-    drift("tokens 总量快照偏小", f"API {api_total_tok:,} / 现在 {recomputed_total:,}")
-else:
-    fail("tokens 总量", f"API {api_total_tok:,} / 重算 {recomputed_total:,}")
 
+# ---------------- 工作区 ----------------
 measured = [s for s in sessions if s["workspace_state"] == "measured"]
 print(f"重新测量 {len(measured)} 个目录…", flush=True)
 import concurrent.futures
@@ -416,6 +440,114 @@ if wrong_denied:
     fail("工作区: denied 判定", f"{len(wrong_denied)} 个其实可测 {wrong_denied[:2]}")
 else:
     ok(f"工作区: {len(denied_dirs)} 个 denied 均确实无法统计（目录不存在/超 150 万文件/无权限）")
+
+# ---------------- Pi / Qoder ----------------
+pi_root = os.path.expanduser("~/.pi/agent/sessions")
+pi_files = []
+for d, _s, ns in os.walk(pi_root):
+    pi_files += [os.path.join(d, n) for n in ns if n.endswith(".jsonl")]
+api_pi = {s["id"]: s for s in by_src["pi"]}
+if len(pi_files) == len(api_pi):
+    ok(f"pi: 文件数 {len(pi_files)} == 会话数")
+else:
+    fail("pi: 文件数", f"{len(pi_files)} vs {len(api_pi)}")
+
+pi_token_total = 0
+pi_token_bad = []
+pi_size_bad = []
+for path in pi_files:
+    rel = os.path.relpath(path, pi_root).replace("\\", "/")[: -len(".jsonl")]
+    s = api_pi.get(rel)
+    subtotal = 0
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"customType":"tps"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            subtotal += int(((obj.get("data") or {}).get("tokens") or {}).get("total") or 0)
+    pi_token_total += subtotal
+    if s is None:
+        pi_size_bad.append((rel, "缺失"))
+        continue
+    if s["payload_bytes"] != os.path.getsize(path):
+        pi_size_bad.append((rel, s["payload_bytes"], os.path.getsize(path)))
+    if (s["tokens"] or 0) != subtotal:
+        pi_token_bad.append((rel[-24:], s["tokens"], subtotal))
+if pi_size_bad:
+    fail("pi: payload == 文件大小", f"{len(pi_size_bad)} 个不一致")
+else:
+    ok(f"pi: {len(pi_files)} 个文件 payload 均等于文件大小")
+if pi_token_bad:
+    fail("pi: 逐会话 tokens", f"{len(pi_token_bad)} 个不一致 {pi_token_bad[:2]}")
+else:
+    ok(f"pi: 逐会话 tokens 精确合计 {pi_token_total:,}")
+if pi_token_total == sources["pi"]["tokens"]:
+    ok(f"pi: 源汇总 tokens 一致 {sources['pi']['tokens']:,}")
+else:
+    fail("pi: 源汇总 tokens", f"API {sources['pi']['tokens']:,} / 重算 {pi_token_total:,}")
+
+
+q_root = os.path.expanduser("~/.qoder/projects")
+q_files = []
+for d, _s, ns in os.walk(q_root):
+    q_files += [os.path.join(d, n) for n in ns if n.endswith(".jsonl")]
+api_q = {s["id"]: s for s in by_src["qoder"]}
+if len(q_files) == len(api_q):
+    ok(f"qoder: 文件数 {len(q_files)} == 会话数")
+else:
+    fail("qoder: 文件数", f"{len(q_files)} vs {len(api_q)}")
+q_bad = [
+    rel
+    for rel in (
+        os.path.relpath(p, q_root).replace("\\", "/")[: -len(".jsonl")] for p in q_files
+    )
+    if rel not in api_q
+]
+ok("qoder: 每个文件都能对上会话") if not q_bad else fail("qoder: 文件映射", str(q_bad[:2]))
+
+# ---------------- Cline ----------------
+cl_root = os.path.expandvars(r"%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\tasks")
+cl_dirs = (
+    [d for d in os.listdir(cl_root) if os.path.isdir(os.path.join(cl_root, d))]
+    if os.path.isdir(cl_root)
+    else []
+)
+api_cl = {s["id"]: s for s in by_src["cline"]}
+parsable, cl_tokens = 0, 0
+for d in cl_dirs:
+    path = os.path.join(cl_root, d, "api_conversation_history.json")
+    if not os.path.exists(path):
+        continue
+    try:
+        hist = json.load(open(path, encoding="utf-8", errors="replace"))
+    except Exception:
+        continue
+    if not hist:
+        continue
+    parsable += 1
+    for m in hist:
+        tk = ((m.get("metrics") or {}).get("tokens") or {})
+        cl_tokens += int(tk.get("prompt") or 0) + int(tk.get("completion") or 0)
+if parsable == len(api_cl):
+    ok(f"cline: {parsable} 个非空任务全部纳入（{len(cl_dirs) - parsable} 个空任务被跳过）")
+else:
+    fail("cline: 任务数", f"可解析 {parsable} / 工具 {len(api_cl)}")
+if cl_tokens == sources["cline"]["tokens"]:
+    ok(f"cline: tokens 精确 {cl_tokens:,}")
+else:
+    fail("cline: tokens", f"API {sources['cline']['tokens']:,} / 重算 {cl_tokens:,}")
+
+recomputed_total = sqlite_token_sum + codex_tok + pi_token_total + cl_tokens
+api_total_tok = state["totals"]["tokens"]
+if recomputed_total == api_total_tok:
+    ok(f"tokens 总量一致 {api_total_tok:,}")
+elif recomputed_total > api_total_tok:
+    drift("tokens 总量快照偏小", f"API {api_total_tok:,} / 现在 {recomputed_total:,}")
+else:
+    fail("tokens 总量", f"API {api_total_tok:,} / 重算 {recomputed_total:,}")
 
 # ---------------- 结构不变量 ----------------
 ids = [(s["source"], s["id"]) for s in sessions]

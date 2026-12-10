@@ -41,6 +41,26 @@ pub fn claude_root() -> PathBuf {
     home().join(".claude").join("projects")
 }
 
+pub fn pi_root() -> PathBuf {
+    home().join(".pi").join("agent").join("sessions")
+}
+
+pub fn qoder_root() -> PathBuf {
+    home().join(".qoder").join("projects")
+}
+
+/// Cline 是 VS Code 扩展，任务存在 VS Code 的 globalStorage 里。
+pub fn cline_root() -> PathBuf {
+    let base = env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("AppData").join("Roaming"));
+    base.join("Code")
+        .join("User")
+        .join("globalStorage")
+        .join("saoudrizwan.claude-dev")
+        .join("tasks")
+}
+
 pub fn cache_dir() -> PathBuf {
     let base = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
