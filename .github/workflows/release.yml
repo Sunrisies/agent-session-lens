@@ -1,0 +1,164 @@
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # 前端由 workflow 单独构建，禁止 build.rs 再去调 npm（cross 的容器里没有 node）
+  ASL_SKIP_WEB_BUILD: "1"
+
+jobs:
+  test:
+    name: test · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 构建前端
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo test
+        run: cargo test --locked
+
+  build:
+    name: build · ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 树莓派 64 位 / arm64 服务器
+          - name: linux-arm64
+            os: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            cross: true
+            ext: ""
+          # 树莓派 32 位系统（Raspberry Pi OS 32-bit）
+          - name: linux-armv7
+            os: ubuntu-22.04
+            target: armv7-unknown-linux-gnueabihf
+            cross: true
+            ext: ""
+          # 普通 Linux x64
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            cross: false
+            ext: ""
+          # Apple Silicon
+          - name: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+            cross: false
+            ext: ""
+          # Intel Mac（在 arm64 runner 上交叉编译，避免依赖已下线的 macos-13）
+          - name: macos-x64
+            os: macos-14
+            target: x86_64-apple-darwin
+            cross: false
+            ext: ""
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            cross: false
+            ext: ".exe"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 构建前端
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      # 交叉编译（aarch64 / armv7）用 cross，它自带目标工具链
+      - name: 编译（cross）
+        if: matrix.cross
+        uses: houseabsolute/actions-rust-cross@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          args: "--release --locked"
+
+      - name: 编译（原生）
+        if: ${{ !matrix.cross }}
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: 归档（unix）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          # tag 里不会有斜杠，但 PR 分支名可能有，统一替换掉
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          cd "target/${{ matrix.target }}/release"
+          tar czf "${GITHUB_WORKSPACE}/agent-session-lens-${VERSION}-${{ matrix.name }}.tar.gz" agent-session-lens
+
+      - name: 归档（windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".Replace('/', '-')
+          $src = "target/${{ matrix.target }}/release/agent-session-lens.exe"
+          Compress-Archive -Path $src -DestinationPath "agent-session-lens-$version-${{ matrix.name }}.zip"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-session-lens-${{ matrix.name }}
+          path: |
+            agent-session-lens-*.tar.gz
+            agent-session-lens-*.zip
+          if-no-files-found: error
+
+  release:
+    name: 发布 Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-session-lens-*
+          merge-multiple: true
+
+      - name: 列出产物
+        run: ls -lh
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            agent-session-lens-*.tar.gz
+            agent-session-lens-*.zip
+          generate_release_notes: true

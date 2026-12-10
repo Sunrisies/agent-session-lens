@@ -85,5 +85,7 @@ export type StateResponse = LensState | UnchangedState;
 export type AutostartState = {
   enabled: boolean;
   task: string;
+  /** 当前平台的实现方式（Windows 注册表 / Linux XDG / macOS LaunchAgent） */
+  mechanism: string;
   detail: string | null;
 };

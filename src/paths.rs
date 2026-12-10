@@ -49,23 +49,33 @@ pub fn qoder_root() -> PathBuf {
     home().join(".qoder").join("projects")
 }
 
-/// Cline 是 VS Code 扩展，任务存在 VS Code 的 globalStorage 里。
+/// Cline 是 VS Code 扩展，任务存在 VS Code 的 globalStorage 里，各平台路径不同。
 pub fn cline_root() -> PathBuf {
-    let base = env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("AppData").join("Roaming"));
-    base.join("Code")
-        .join("User")
+    let base = if cfg!(windows) {
+        env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join("AppData").join("Roaming"))
+            .join("Code")
+    } else if cfg!(target_os = "macos") {
+        home().join("Library").join("Application Support").join("Code")
+    } else {
+        home().join(".config").join("Code")
+    };
+    base.join("User")
         .join("globalStorage")
         .join("saoudrizwan.claude-dev")
         .join("tasks")
 }
 
 pub fn cache_dir() -> PathBuf {
-    let base = env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("AppData").join("Local"));
-    base.join("agent-session-lens")
+    // Windows 用 LOCALAPPDATA；Unix 按 XDG 落到 ~/.local/share
+    if let Some(base) = env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(base).join("agent-session-lens");
+    }
+    if let Some(base) = env::var_os("XDG_STATE_HOME") {
+        return PathBuf::from(base).join("agent-session-lens");
+    }
+    local_share().join("agent-session-lens")
 }
 
 pub fn cache_file() -> PathBuf {

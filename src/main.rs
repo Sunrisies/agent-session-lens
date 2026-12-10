@@ -109,7 +109,18 @@ fn run_server(port: u16, open: bool, delayed: bool) {
 }
 
 fn open_browser(url: &str) {
-    let _ = Command::new("cmd").args(["/C", "start", "", url]).status();
+    #[cfg(windows)]
+    {
+        let _ = Command::new("cmd").args(["/C", "start", "", url]).status();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(url).status();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = Command::new("xdg-open").arg(url).status();
+    }
 }
 
 fn print_help() {

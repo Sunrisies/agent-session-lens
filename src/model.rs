@@ -138,6 +138,8 @@ pub struct Unchanged {
 pub struct AutostartState {
     pub enabled: bool,
     pub task: String,
+    /// 各平台的实现方式（Windows 注册表 / Linux XDG / macOS LaunchAgent）
+    pub mechanism: String,
     pub detail: Option<String>,
 }
 

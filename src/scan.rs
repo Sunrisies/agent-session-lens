@@ -241,19 +241,28 @@ fn dir_fingerprint(root: &Path) -> String {
 }
 
 fn normalize(path: &str) -> String {
-    path.trim()
-        .trim_end_matches(['\\', '/'])
-        .to_lowercase()
-        .replace('/', "\\")
+    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    if cfg!(windows) {
+        trimmed.to_lowercase().replace('/', "\\")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn is_dangerous(key: &str) -> bool {
     let trimmed = key.trim_end_matches(['\\', '/']);
-    if trimmed.is_empty() || trimmed == "\\" {
+    if trimmed.is_empty() {
         return true;
     }
-    let bytes = trimmed.as_bytes();
-    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    #[cfg(windows)]
+    {
+        let bytes = trimmed.as_bytes();
+        return bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
@@ -412,20 +421,31 @@ fn measure_dir(root: &Path) -> Option<u64> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn flags_drive_roots_as_dangerous() {
         assert!(is_dangerous("c:"));
         assert!(is_dangerous("d:"));
         assert!(is_dangerous("\\"));
         assert!(is_dangerous(""));
-                assert!(!is_dangerous("c"));
-assert!(!is_dangerous("d:\\project\\app"));
+        assert!(!is_dangerous("c"));
+        assert!(!is_dangerous("d:\\project\\app"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn normalizes_windows_paths() {
         assert_eq!(normalize(" D:\\Project\\App\\ "), "d:\\project\\app");
         assert_eq!(normalize("D:/Project/App"), "d:\\project\\app");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn keeps_unix_paths_case_sensitive() {
+        assert_eq!(normalize("/home/u/Project/"), "/home/u/Project");
+        assert_ne!(normalize("/home/u/Project"), normalize("/home/u/project"));
+        assert!(is_dangerous("/"));
+        assert!(!is_dangerous("/home/u/project"));
     }
 
     #[test]

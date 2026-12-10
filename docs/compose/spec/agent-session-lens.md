@@ -151,15 +151,25 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 
 仅监听 `127.0.0.1`，不做鉴权，但所有 POST 都要求 `Origin` 缺失或指向本机（`127.0.0.1` / `localhost` / `[::1]`），否则返回 403 —— 挡住任意网页对 localhost 发起的 CSRF。请求行、请求头、请求体分别限制 8 KB / 32 KB / 1 MB，超限返回 400/431/413。
 
-### S2.8 开机自启
+### S2.8 开机自启（按平台实现）
 
-用用户级注册表 Run 键，纯 `std::process::Command` 调 `reg.exe`：
+三个平台各用各自的标准机制，都不需要管理员/root 权限：
+
+| 平台 | 机制 | 路径 |
+|---|---|---|
+| Windows | HKCU 注册表 Run 键（`reg.exe`） | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AgentSessionLens` |
+| Linux | XDG autostart | `~/.config/autostart/agentsessionlens.desktop` |
+| macOS | LaunchAgent + `launchctl load` | `~/Library/LaunchAgents/com.agentsessionlens.app.plist` |
+
+`GET /api/autostart` 会带上 `mechanism` 字段说明当前平台的实现方式，设置面板直接显示它，不写死 Windows 文案。
+
+Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `reg.exe`：
 
 - 写入：`reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v AgentSessionLens /t REG_SZ /d "\"<exe 绝对路径>\" --serve --delayed --no-open" /f`
 - 查询：`reg query HKCU\...\Run /v AgentSessionLens`，退出码 0 视为已启用
 - 删除：`reg delete HKCU\...\Run /v AgentSessionLens /f`
 
-原计划用 `schtasks /SC ONLOGON`，但本机普通权限下 `schtasks /Create` 直接返回 `Access is denied`（已验证最小参数与带 `/RU` 两种写法均被拒），因此改用 HKCU Run 键：同样是登录时启动、同样不需要管理员权限，且不需要命令行包装（避免 flash 控制台窗口）。计划任务能提供的“延迟 15 秒”改由程序内的 `--delayed` 参数实现。
+原计划用 `schtasks /SC ONLOGON`，但本机普通权限下 `schtasks /Create` 直接返回 `Access is denied`（已验证最小参数与带 `/RU` 两种写法均被拒），因此改用 HKCU Run 键：同样是登录时启动、同样不需要管理员权限，且不需要命令行包装（避免 flash 控制台窗口）。计划任务能提供的“延迟 15 秒”改由程序内的 `--delayed` 参数实现。Linux / macOS 分支同样把延迟放进程序内。
 
 写操作是幂等的：执行后重新读一次注册表状态，只要达到期望状态就返回成功（例如删除一个不存在的值时 `reg` 返回非 0 也不算失败）。
 
@@ -171,6 +181,20 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 - zst 解码失败：会话记录仍然保留（id、文件大小、mtime 可用），标题标注“文件无法解析”，明细里没有模型与时间。
 - 目录无权限、是盘符根/根目录、文件数超过 40 万、或者压根没有记录工作区路径：`workspace_state=denied`（含义是“没有可统计的对象”），不中断整体扫描。子目录读不了只跳过子目录，不否定整体结果。
 - 扫描互斥：同一时刻只允许一个扫描线程，重扫请求在扫描中时被合并；扫描线程用非毒化锁，避免一次 panic 让服务永久卡在 scanning。
+
+### S2.10 跨平台与打包
+
+二进制是单文件、前端内嵌，运行时不依赖 `web/dist`、`node_modules` 或任何 DLL（SQLite 与 zstd 均编译进二进制）。真正的运行时依赖只有系统 CRT（Windows 上是 MSVC 运行时，Linux/macOS 上是系统 libc）。
+
+平台差异集中在四处，都已用 `cfg` 分开：
+
+- 自启：Windows 注册表 / Linux XDG / macOS LaunchAgent（见 S2.8）
+- 打开浏览器：`cmd /C start` / `xdg-open` / `open`
+- 路径归一化：Windows 大小写不敏感且反斜杠，Unix 保持原样；危险目录判定在 Windows 排除 `C:` 盘符根，在 Unix 排除 `/`
+- 缓存目录：Windows 用 `%LOCALAPPDATA%`，Unix 用 `$XDG_STATE_HOME` 或 `~/.local/share`
+- Cline 数据目录：`%APPDATA%\Code\...` / `~/.config/Code/...` / `~/Library/Application Support/Code/...`
+
+`.github/workflows/release.yml` 在 tag（`v*`）或手动触发时构建 6 个目标：`linux-x64`、`linux-arm64`（树莓派 64 位）、`linux-armv7`（树莓派 32 位）、`macos-arm64`、`macos-x64`、`windows-x64`，并上传 tar.gz / zip；打 tag 时自动创建 Release。arm 目标用 `cross` 交叉编译，Intel Mac 在 arm64 runner 上交叉编译（不依赖已下线的 macos-13）。CI 里前端单独构建并用 `ASL_SKIP_WEB_BUILD=1` 阻止 `build.rs` 重复调用 npm——cross 的容器里没有 node。
 
 ## [S3] Out of Scope
 
@@ -212,3 +236,6 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 - 用户指出漏了「pi agent 这种」。去扫机器才发现真正的问题是**源清单是写死的**：本机还有 `~/.pi`（97 会话 / 1.10 亿→11 亿 token）、`~/.qoder/projects`（16 会话）、Cline 的 VS Code globalStorage（51 个任务 / 2.15 亿 token）。三个都已接入，源从 6 个变 9 个（2844 个会话）。
 - Cline 的 `~/.cline/data/db/sessions.db` 是空的，真正的任务在 `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\tasks\`；同一个 agent 可能有多套存储，判断「有没有数据」不能只看一个路径。
 - 仍未支持：Copilot（github.copilot-chat 32.9 MB）、kilo-code 扩展（15.7 MB）、腾讯 coding-copilot（11.5 MB）都存在 VS Code 的 state.vscdb / globalStorage 里，Cursor 的会话也在 state.vscdb 的 JSON blob 中。README/文档里如实标注，不假装覆盖。
+
+- 用户要求打包到 mac / Linux / 树莓派，这暴露出代码里有四处 Windows 硬编码（注册表自启、`cmd /c start`、路径转小写+反斜杠、`%LOCALAPPDATA%`）。都改成按平台分支后，用 WSL 里的 Rust 真编了一份 Linux 二进制并实跑：health 200、内嵌前端 200、9 个源正确报 missing、XDG 自启文件写入与删除都正常。这一步说明“能编译”不等于“能跑”，跨平台必须先真跑一次。
+- 顺带发现 Unix 上缓存会写到 `~/AppData/Local`（因为之前直接 fallback 到 Windows 路径），已按 XDG 修正。

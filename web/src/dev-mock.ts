@@ -427,11 +427,11 @@ export const devMock: DevMock = {
 
   async autostart() {
     await new Promise((resolve) => setTimeout(resolve, 60));
-    return { enabled: false, task: "AgentSessionLens", detail: null };
+    return { enabled: false, task: "AgentSessionLens", mechanism: "HKCU 注册表 Run 键，登录时启动", detail: null };
   },
 
   async setAutostart(enabled: boolean) {
     await new Promise((resolve) => setTimeout(resolve, 260));
-    return { enabled, task: "AgentSessionLens", detail: null };
+    return { enabled, task: "AgentSessionLens", mechanism: "HKCU 注册表 Run 键，登录时启动", detail: null };
   },
 };

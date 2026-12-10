@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::cache::Cache;
-use crate::model::{AutostartState, Health, State, Unchanged};
+use crate::model::{Health, State, Unchanged};
 use crate::{autostart, scan};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -237,15 +237,11 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
             match serde_json::from_slice::<Body>(&body) {
                 Ok(request) => match autostart::set(request.enabled) {
                     Ok(state) => send_json(&mut stream, 200, &state),
-                    Err(err) => send_json(
-                        &mut stream,
-                        500,
-                        &AutostartState {
-                            enabled: autostart::state().enabled,
-                            task: autostart::TASK.to_string(),
-                            detail: Some(err),
-                        },
-                    ),
+                    Err(err) => {
+                        let mut failed = autostart::state();
+                        failed.detail = Some(err);
+                        send_json(&mut stream, 500, &failed);
+                    }
                 },
                 Err(err) => send_json(
                     &mut stream,

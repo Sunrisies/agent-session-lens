@@ -105,10 +105,10 @@ export function SettingsDialog({
                   开机自启
                 </label>
                 <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">
-                  登录时通过 HKCU 的 Run 键自动启动，启动后延迟 15 秒再扫描，避开登录瞬间的磁盘争抢。
+                  {autostart?.mechanism ?? "登录时自动启动"}；启动后延迟 15 秒再扫描，避开登录瞬间的磁盘争抢。
                 </p>
                 <p className="mt-1.5 text-[11px] text-subtle">
-                  注册表值名{" "}
+                  自启项名{" "}
                   <span className="font-mono text-muted-foreground">
                     {autostart?.task ?? "AgentSessionLens"}
                   </span>
