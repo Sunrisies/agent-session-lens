@@ -13,14 +13,16 @@ source: feat/v1
 
 **Verification**
 
-- `cargo test`：PASS，25 passed / 0 failed（含 JSONL 解析、时间换算、标题清洗、id 唯一性、workspace 去重、Origin 校验、Gemini 分解、Codex token 取值与不可读文件等回归用例）
-- `cargo build --release`：PASS，单 exe 3.0 MB；内嵌前端哈希与 `web/dist` 一致（`index-fowb1e3h.js` / `index-Da0D277i.css` 当时值）
+- `cargo test`：PASS，27 passed / 0 failed（含 JSONL 解析、时间换算、标题清洗、id 唯一性、workspace 去重、Origin 校验、Gemini 分解、Codex token 取值与不可读文件等回归用例）
+- `cargo build --release`：PASS，单 exe 3.0 MB；内嵌前端哈希与 `web/dist` 一致
 - `npx tsc --noEmit`（web/）：PASS，无输出
 - `npm run build`（web/）：PASS，js 428.73 kB（gzip 135.79）/ css 38.66 kB（gzip 7.87）
 - `--once` 真实数据（2681 会话）：冷启动 69.6 s、热启动 6.4 s；`(source,id)` 唯一 2681/2681
 - 口径一致性：每个 SQLite 源 Σ`store_bytes` 与整库字节严格相等（diff 0）；Σ会话 `workspace_bytes` 与汇总一致；Σ`breakdown` ≤ `payload_bytes` 全部成立；`workspace_state` 无 `pending` 残留
 - HTTP：`/api/health`、`/api/state`（1.52 MB）、`/api/state?since=<当前版本>` 返回 `unchanged`、`/api/rescan` 后版本自增（实测 8.2 s 内完成）、`/api/autostart` GET/POST 与注册表实际值一致且能删除；跨站 Origin → 403、1.1 MB body → 413、`/api/stats` → 404、深链接 → 404
 - 浏览器走查（Playwright，真实后端）：100 行/页与分页 101–200、搜索 `rust` 得 77 行且全部命中、来源筛选 147 行全为 codex、创建时间升降序、详情面板三层体积与分解、自启开关与注册表同步、主题切换写入 localStorage、滚动时表头粘在 52 px、1600 px 无横向溢出、480 px 时表格在容器内横向滚动
+
+**交付后核对** — `verify_accuracy.py`（Python 直接读原始数据源重算）34 项全部通过：三个 SQLite 库的逐会话正文/消息数/parts/tokens 精确、`Σstore_bytes == db_bytes` 无漏账；Codex 147 个文件的落盘字节全部精确、抽样 13 个文件解压后正文字节完全一致、时间戳与 cwd 零误差；Gemini 1804 个文件全部对齐；128 个工作区目录中 126 个字节完全相等，另 2 个因快照后目录内容变动（文件 mtime 晚于统计时刻）而不同；15 个 denied 目录确认均无法统计。
 
 ## [S1] Problem
 
