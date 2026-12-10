@@ -112,12 +112,12 @@ function Th({
 export function SessionTable({
   sessions,
   scanning,
-  selectedId,
+  selectedKey,
   onSelect,
 }: {
   sessions: SessionRecord[];
   scanning: boolean;
-  selectedId: string | null;
+  selectedKey: string | null;
   onSelect: (session: SessionRecord) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -358,7 +358,7 @@ export function SessionTable({
             </tr>
           ) : (
             rows.map((session) => {
-              const selected = selectedId === session.id;
+              const selected = selectedKey === `${session.source}:${session.id}`;
               return (
                 <tr
                   key={`${session.source}:${session.id}`}

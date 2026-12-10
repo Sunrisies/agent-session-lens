@@ -32,7 +32,7 @@ source: feat/v1
   - `rusqlite`（feature `bundled`）：标准库无法读 SQLite，这是核心数据源。
   - `serde` + `serde_json`：message/part 的 `data` 列、Codex/Gemini/Claude 的 JSONL 全是 JSON。
   - `zstd`：Codex 的 140 个 rollout 是 `.jsonl.zst`，不解压就拿不到会话元数据。
-- 时间格式化交给前端（`Intl.DateTimeFormat`），后端只传 epoch 毫秒，避免为日历换算引入 chrono。
+- 时间格式化交给前端，后端只传 epoch 毫秒；前端用简单的补零格式化，不为此引入日期库。
 - 静态资源在 `build.rs` 里遍历 `web/dist/`，生成 `include_bytes!` 表编进二进制；`dist` 缺失时 build.rs 自动调用 npm 构建。
 
 运行模式：`--serve`（默认，端口 7878，占用则 7879…7888 顺延）、`--once`（扫描一次，JSON 打到 stdout，供测试与脚本用）、`--install-autostart`、`--remove-autostart`、`--open`、`--port N`、`--delayed`（启动前先等 15 秒，供开机自启使用，见 S2.8）。
@@ -127,9 +127,10 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 | GET | `/api/autostart` | `{"enabled": bool, "task": "AgentSessionLens"}` |
 | POST | `/api/autostart` | body `{"enabled": bool}`，写入或移除 HKCU Run 键 |
 | GET | `/api/health` | `{"ok": true, "version": N}` |
-| GET | `/*` | 内嵌静态资源，未知路径回落 `index.html` |
+| POST | `/api/quit` | 退出进程（release 是 GUI 子系统，没有控制台可 Ctrl+C） |
+| GET | `/*` | 内嵌静态资源；未知路径返回 404，没有前端路由所以不做 SPA 回落 |
 
-仅监听 `127.0.0.1`，不做鉴权；同时带 `Cache-Control: no-store` 于 API 响应。
+仅监听 `127.0.0.1`，不做鉴权，但所有 POST 都要求 `Origin` 缺失或指向本机（`127.0.0.1` / `localhost` / `[::1]`），否则返回 403 —— 挡住任意网页对 localhost 发起的 CSRF。请求行、请求头、请求体分别限制 8 KB / 32 KB / 1 MB，超限返回 400/431/413。
 
 ### S2.8 开机自启
 
@@ -147,10 +148,10 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 
 - 源不存在：界面显示为“未发现”，仍需展示路径，方便用户确认是不是装到别处了。
 - JSONL 源的会话 id 取相对路径（见 S2.3），因为 Gemini 的所有文件共用一个 `sessionId`、Codex 同一线程的多个 rollout 分段也会复用 id；用相对路径才能保证全局唯一，否则前端列表 key 冲突会导致行渲染错乱。
-- 单个 JSONL 行解析失败：跳过该行并累加 `parse_errors`，不影响同文件其他行。
-- zst 解码失败：会话记录保留，元数据置空并在详情里标注。
-- 目录无权限或文件数超过 40 万：`workspace_state=denied`，不中断整体扫描。
-- 扫描互斥：同一时刻只允许一个扫描线程，重扫请求在扫描中时被合并。
+- 单个 JSONL 行解析失败：跳过该行并累加 `parse_errors`，不影响同文件其他行。SQLite 源同理，`json_extract` 一律用 `iif(json_valid(data), …)` 包住，一行坏 JSON 不会让整个源变成 error。
+- zst 解码失败：会话记录仍然保留（id、文件大小、mtime 可用），标题标注“文件无法解析”，明细里没有模型与时间。
+- 目录无权限、是盘符根/根目录、或文件数超过 40 万：`workspace_state=denied`，不中断整体扫描。子目录读不了只跳过子目录，不否定整体结果。
+- 扫描互斥：同一时刻只允许一个扫描线程，重扫请求在扫描中时被合并；扫描线程用非毒化锁，避免一次 panic 让服务永久卡在 scanning。
 
 ## [S3] Out of Scope
 
@@ -183,3 +184,5 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 - 计划任务方案撞墙：本机普通权限下 `schtasks /Create /SC ONLOGON` 直接返回 `Access is denied`（最小参数与带 `/RU` 都已验证），遂改为 HKCU 的 Run 键，延迟改由程序内 `--delayed` 承担。这说明“登录自启”这类需求要先验证权限，再谈实现方式。
 - 首次自检发现严重契约缺陷：JSONL 源用文件内的 `sessionId` 当会话 id，但 Gemini 的 1804 个文件共用一个 `a2a-server`、Codex 同一线程的多个 rollout 分段也复用 id，2681 条记录只有 843 个唯一键。前端用 `${source}:${id}` 当 React key，重复 key 导致表格行不回收（界面显示 130 行而数据只有 100 行）。修复方式是把 JSONL 源的 id 改成相对路径。教训：跨源聚合时，任何“看起来像主键”的字段都要先验证唯一性。
 - 后端曾在成功响应里把提示文案塞进 `detail`，而前端把非空 `detail` 一律当作失败原因，于是开关成功却显示“变更失败”。`detail` 的语义固定为失败原因，成功时留空。
+- 独立审查又抓出四个真问题，全部已修：①Gemini 的 `breakdown` 在 `for item in items` 里累加整行字节，一行塞几十条消息时分解量被放大约 N 倍（改为每行只计一次，并补回归测试）；②Codex 的 `tokens` 被 `is_none()` 守卫住，取到的是第一个 `token_count` 而不是最后的累计值（改为一直覆盖，补双 token_count 测试）；③zst 解码失败时整个会话被丢弃，违反 S2.9（改为保留一条只有文件信息的记录，标题标“文件无法解析”）；④`/api/quit`、`/api/rescan`、`/api/autostart` 这类 POST 端点没有来源校验，任意网页都能对 127.0.0.1 发起 CSRF（加 Origin 校验，顺带删掉未被使用的 `/api/stats`，并给请求行/头/体加上限）。
+- 「字节分解」这类指标的通用教训：分解必须按“容器行”计价，一行里有多少个条目都不能重复计入整行长度，否则明细会超过总量，而这正是用户最不信任的一类错误。

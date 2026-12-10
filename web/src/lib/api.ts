@@ -18,6 +18,20 @@ export function isMockMode(): boolean {
   return usingMock;
 }
 
+/** 后端把失败原因放在 detail（或 error）字段里，别把整段 JSON 甩给用户。 */
+function errorMessage(body: string): string {
+  const text = body.trim();
+  if (!text) return "";
+  try {
+    const parsed = JSON.parse(text) as { detail?: unknown; error?: unknown };
+    if (typeof parsed.detail === "string" && parsed.detail) return parsed.detail;
+    if (typeof parsed.error === "string" && parsed.error) return parsed.error;
+  } catch {
+    // 不是 JSON 就按原文透出
+  }
+  return text;
+}
+
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -33,7 +47,7 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new ApiFailure(
-      body.trim() || `${response.status} ${response.statusText}`,
+      errorMessage(body) || `${response.status} ${response.statusText}`,
       response.status,
     );
   }

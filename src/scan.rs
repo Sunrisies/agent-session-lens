@@ -229,12 +229,15 @@ fn is_dangerous(key: &str) -> bool {
 fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
     let now = now_ms();
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-    for (idx, session) in sessions.iter().enumerate() {
-        let Some(directory) = session.directory.as_deref() else {
+    for idx in 0..sessions.len() {
+        let Some(directory) = sessions[idx].directory.clone() else {
             continue;
         };
-        let key = normalize(directory);
+        let key = normalize(&directory);
         if key.is_empty() {
+            // 归一化后为空的只有根目录（"/"、"\")，扫它等于扫整块盘。
+            sessions[idx].workspace_state = "denied".to_string();
+            sessions[idx].workspace_bytes = 0;
             continue;
         }
         groups.entry(key).or_default().push(idx);
@@ -337,8 +340,11 @@ fn measure_dir(root: &Path) -> Option<u64> {
         if depth > MAX_DEPTH {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // 顶层目录读不了才算 denied；子目录读不了就跳过，不否定整体结果。
+            Err(_) if depth == 0 => return None,
+            Err(_) => continue,
         };
         for entry in entries.flatten() {
             let Ok(file_type) = entry.file_type() else {

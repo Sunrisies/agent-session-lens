@@ -24,9 +24,6 @@ export function formatBytes(bytes: number): string {
   return `${value} ${unit}`;
 }
 
-export function formatBytesExact(bytes: number): string {
-  return `${formatInt(bytes)} B`;
-}
 
 export function formatPercent(part: number, total: number): string {
   if (!total || total <= 0) return "0%";
@@ -85,6 +82,4 @@ export function formatAgo(ms: number, now = Date.now()): string {
   return formatDateTime(ms);
 }
 
-export function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
+

@@ -31,7 +31,11 @@ pub fn scan(root: &Path) -> SourceScan {
     for path in files {
         match parse_rollout(root, &path) {
             Ok(record) => sessions.push(record),
-            Err(_) => failed += 1,
+            // 解压/解码失败也要保留这一条，只是没有元数据，否则用户会以为会话不存在。
+            Err(_) => {
+                failed += 1;
+                sessions.push(unreadable_record(root, &path));
+            }
         }
     }
     if failed > 0 {
@@ -129,6 +133,9 @@ fn parse_rollout(root: &Path, path: &Path) -> Result<SessionRecord, String> {
                 }
             }
 
+            // 首行是 session_meta（含 base_instructions 这类系统提示），
+            // 它也算正文，归到 other，否则分解合计会小于正文总量。
+            breakdown.other += buf.len() as u64;
             continue;
         }
 
@@ -149,7 +156,8 @@ fn parse_rollout(root: &Path, path: &Path) -> Result<SessionRecord, String> {
             }
         }
 
-        if tokens.is_none() && prefix.contains("\"type\":\"token_count\"") {
+        // token_count 是累计值，后出现的才包含完整用量，所以一直覆盖取最后一个。
+        if prefix.contains("\"type\":\"token_count\"") {
             if let Ok(value) = serde_json::from_slice::<Value>(&buf) {
                 tokens = value
                     .get("payload")
@@ -218,4 +226,71 @@ fn extract_user_text(value: &Value) -> Option<String> {
     crate::util::make_title(&parts.join("\n"))
 }
 
+/// 无法解码的 rollout 仍然要出现在列表里：用户至少能看到它占了多少盘。
+fn unreadable_record(root: &Path, path: &Path) -> SessionRecord {
+    let meta = std::fs::metadata(path).ok();
+    let disk_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime = meta
+        .as_ref()
+        .map(|m| crate::time::file_ms(m.modified()))
+        .unwrap_or(0);
 
+    let mut record = SessionRecord::new(
+        crate::util::relative_id(root, path),
+        "codex",
+        &path.to_string_lossy(),
+    );
+    record.title = format!("{}（文件无法解析）", crate::util::fallback_title(None, "Codex"));
+    record.created_at = mtime;
+    record.updated_at = mtime;
+    record.store_bytes = disk_bytes;
+    record
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn fixture(name: &str, lines: &[&str]) -> (std::path::PathBuf, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("asl-codex-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(name);
+        let mut file = File::create(&path).unwrap();
+        for line in lines {
+            writeln!(file, "{line}").unwrap();
+        }
+        (root, path)
+    }
+
+    /// token_count 每轮都会重写累计值，取第一个会系统性低估用量。
+    #[test]
+    fn keeps_the_last_token_count() {
+        let (root, path) = fixture(
+            "rollout-a.jsonl",
+            &[
+                r#"{"type":"session_meta","payload":{"session_id":"s1","cwd":"D:\\proj","timestamp":"2026-12-01T00:00:00.000Z"}}"#,
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":100}}}}"#,
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":300}}}}"#,
+            ],
+        );
+        let record = parse_rollout(&root, &path).unwrap();
+        assert_eq!(record.tokens, Some(300));
+        assert_eq!(record.id, "rollout-a");
+        assert_eq!(record.directory.as_deref(), Some("D:\\proj"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// zst 损坏时必须保留记录，而不是让会话凭空消失。
+    #[test]
+    fn keeps_unreadable_rollout_as_record() {
+        let (root, path) = fixture("rollout-broken.jsonl.zst", &["not really zstd"]);
+        assert!(parse_rollout(&root, &path).is_err());
+
+        let record = unreadable_record(&root, &path);
+        assert_eq!(record.id, "rollout-broken");
+        assert!(record.title.contains("无法解析"));
+        assert_eq!(record.store_bytes, std::fs::metadata(&path).unwrap().len());
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

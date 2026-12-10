@@ -112,10 +112,10 @@ fn aggregate_messages(
     // length() 对 text 返回字符数，转 blob 后才是字节数，中文字符不会少算。
     let sql = "select session_id, count(*), \
                coalesce(sum(length(cast(data as blob))),0), \
-               coalesce(sum(coalesce(json_extract(data,'$.tokens.input'),0) \
-                          + coalesce(json_extract(data,'$.tokens.output'),0) \
-                          + coalesce(json_extract(data,'$.tokens.reasoning'),0)),0), \
-               group_concat(distinct json_extract(data,'$.modelID')) \
+               coalesce(sum(coalesce(iif(json_valid(data), json_extract(data,'$.tokens.input'), null),0) \
+                          + coalesce(iif(json_valid(data), json_extract(data,'$.tokens.output'), null),0) \
+                          + coalesce(iif(json_valid(data), json_extract(data,'$.tokens.reasoning'), null),0)),0), \
+               group_concat(distinct iif(json_valid(data), json_extract(data,'$.modelID'), null)) \
                from message group by session_id";
     let mut stmt = conn
         .prepare(sql)
@@ -187,7 +187,7 @@ fn aggregate_parts(
     {
         let mut stmt = conn
             .prepare(
-                "select session_id, coalesce(json_extract(data,'$.type'),'unknown') as kind, \
+                "select session_id, coalesce(iif(json_valid(data), json_extract(data,'$.type'), null),'unknown') as kind, \
                  coalesce(sum(length(cast(data as blob))),0) \
                  from part group by session_id, kind",
             )

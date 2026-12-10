@@ -8,12 +8,10 @@ export function CopyButton({
   value,
   label,
   className,
-  iconOnly = false,
 }: {
   value: string;
   label?: string;
   className?: string;
-  iconOnly?: boolean;
 }) {
   const [state, setState] = useState<CopyState>("idle");
   const timer = useRef(0);
@@ -53,7 +51,7 @@ export function CopyButton({
       ) : (
         <Copy className="size-2.5" />
       )}
-      {iconOnly ? <span className="sr-only">{text}</span> : <span>{text}</span>}
+      <span>{text}</span>
     </button>
   );
 }

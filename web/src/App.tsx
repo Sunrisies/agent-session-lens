@@ -53,7 +53,7 @@ export default function App() {
               <SessionTable
                 sessions={state.sessions}
                 scanning={scanning}
-                selectedId={selected?.id ?? null}
+                selectedKey={selectedKey}
                 onSelect={(session) => setSelectedKey(`${session.source}:${session.id}`)}
               />
               <WarningsNote warnings={state.warnings} />

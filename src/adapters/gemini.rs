@@ -129,28 +129,27 @@ fn parse_session(root: &Path, path: &Path, workspace: Option<&str>) -> Result<Se
         };
         messages = messages.max(items.len() as u64);
 
+        // 一行是一个 $set 补丁，整行的字节只能计一次；按这一行里包含的内容类型
+        // 归类，否则分解量会随消息条数成倍放大，超过对话正文总量。
+        let mut has_tool = false;
+        let mut has_dialog = false;
         for item in items {
             let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
-            let is_tool = item
-                .get("content")
-                .and_then(Value::as_array)
-                .map(|parts| {
-                    parts.iter().any(|p| {
-                        p.get("functionCall").is_some() || p.get("functionResponse").is_some()
-                    })
-                })
-                .unwrap_or(false);
-            if is_tool {
-                breakdown.tool += len;
+            if is_tool_call(item) {
+                has_tool = true;
             } else if kind == "user" || kind == "gemini" {
-                breakdown.text += len;
-            } else {
-                breakdown.other += len;
+                has_dialog = true;
             }
-
             if title.is_none() && kind == "user" {
                 title = extract_text(item);
             }
+        }
+        if has_tool {
+            breakdown.tool += len;
+        } else if has_dialog {
+            breakdown.text += len;
+        } else {
+            breakdown.other += len;
         }
     }
 
@@ -187,3 +186,50 @@ fn extract_text(item: &Value) -> Option<String> {
     crate::util::make_title(&parts.join("\n"))
 }
 
+fn is_tool_call(item: &Value) -> bool {
+    item.get("content")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts.iter().any(|p| {
+                p.get("functionCall").is_some() || p.get("functionResponse").is_some()
+            })
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// 一行 $set 里可能有几十条消息，整行字节只该计一次；
+    /// 早期实现按消息条数累加整行长度，分解总量会超过对话正文。
+    #[test]
+    fn breakdown_counts_each_line_once() {
+        let meta = r#"{"sessionId":"a2a-server","startTime":"2026-12-01T00:00:00.000Z","lastUpdated":"2026-12-01T00:00:10.000Z"}"#;
+        let patch = r#"{"$set":{"messages":[{"type":"user","content":[{"text":"帮我看看这个报错"}]},{"type":"gemini","content":[{"text":"好的，我先读一下日志"}]},{"type":"gemini","content":[{"text":"已经定位到问题"}]}],"lastUpdated":"2026-12-01T00:00:10.000Z"}}"#;
+
+        let dir = std::env::temp_dir().join(format!("asl-gemini-{}", std::process::id()));
+        let chats = dir.join("proj").join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        let path = chats.join("session-2026-12-01T00-00-a2a-server.jsonl");
+        let mut file = File::create(&path).unwrap();
+        writeln!(file, "{meta}").unwrap();
+        writeln!(file, "{patch}").unwrap();
+        drop(file);
+
+        let record = parse_session(&dir, &path, Some("D:\\proj")).unwrap();
+        let parts = record.breakdown.tool
+            + record.breakdown.text
+            + record.breakdown.reasoning
+            + record.breakdown.file
+            + record.breakdown.other;
+
+        assert_eq!(record.messages, 3);
+        assert_eq!(record.title, "帮我看看这个报错");
+        assert_eq!(parts, patch.len() as u64, "分解总量应等于补丁行字节");
+        assert!(parts < record.payload_bytes, "分解不应超过整文件字节");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

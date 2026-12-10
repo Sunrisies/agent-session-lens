@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -13,6 +13,9 @@ use crate::{autostart, scan};
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(300);
+const MAX_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADER_BYTES: usize = 32 * 1024;
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 pub struct App {
     pub state: Mutex<State>,
@@ -20,7 +23,6 @@ pub struct App {
     pub wake: Mutex<bool>,
     pub cv: Condvar,
     pub scanning: AtomicBool,
-    pub started: Instant,
 }
 
 impl App {
@@ -31,7 +33,6 @@ impl App {
             wake: Mutex::new(false),
             cv: Condvar::new(),
             scanning: AtomicBool::new(false),
-            started: Instant::now(),
         })
     }
 }
@@ -60,21 +61,29 @@ pub fn spawn_scanner(app: Arc<App>) {
     std::thread::spawn(move || {
         run_scan(&app);
         loop {
-            let guard = app.wake.lock().unwrap();
-            let (mut guard, _) = app
-                .cv
-                .wait_timeout(guard, RESCAN_INTERVAL)
-                .unwrap_or_else(|e| e.into_inner());
-            *guard = false;
-            drop(guard);
+            // 收到 rescan 通知或等满一个周期都触发扫描；扫描本身有互斥位，
+            // 多余的重扫会被丢掉，所以这里不需要依赖谓词判断，也就不会丢唤醒。
+            {
+                let guard = lock(&app.wake);
+                let (mut guard, _) = app
+                    .cv
+                    .wait_timeout(guard, RESCAN_INTERVAL)
+                    .unwrap_or_else(|e| e.into_inner());
+                *guard = false;
+            }
             run_scan(&app);
         }
     });
 }
 
 fn request_rescan(app: &App) {
-    *app.wake.lock().unwrap() = true;
+    *lock(&app.wake) = true;
     app.cv.notify_one();
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    // 扫描线程里 panic 会毒化锁，继续用 inner 值比整体卡死要好。
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn run_scan(app: &App) {
@@ -82,14 +91,13 @@ fn run_scan(app: &App) {
         return;
     }
     {
-        let mut guard = app.state.lock().unwrap();
-        guard.scanning = true;
+        lock(&app.state).scanning = true;
     }
-    let mut cache = app.cache.lock().unwrap();
+    let mut cache = lock(&app.cache);
     let state = scan::scan_all(&mut cache);
     cache.save();
     drop(cache);
-    *app.state.lock().unwrap() = state;
+    *lock(&app.state) = state;
     app.scanning.store(false, Ordering::SeqCst);
 }
 
@@ -101,7 +109,15 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
     let mut reader = BufReader::new(reader_stream);
 
     let mut request_line = String::new();
-    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+    let read = (&mut reader)
+        .take(MAX_LINE_BYTES as u64 + 1)
+        .read_line(&mut request_line)
+        .unwrap_or(0);
+    if read == 0 {
+        return;
+    }
+    if request_line.len() > MAX_LINE_BYTES {
+        send(&mut stream, "400 Bad Request", "text/plain; charset=utf-8", b"request line too long");
         return;
     }
     let mut parts = request_line.split_whitespace();
@@ -109,21 +125,48 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
     let target = parts.next().unwrap_or("/").to_string();
 
     let mut content_length = 0usize;
+    let mut origin: Option<String> = None;
+    let mut header_bytes = 0usize;
     loop {
         let mut header = String::new();
-        if reader.read_line(&mut header).unwrap_or(0) == 0 {
+        let read = (&mut reader)
+            .take(MAX_LINE_BYTES as u64 + 1)
+            .read_line(&mut header)
+            .unwrap_or(0);
+        if read == 0 {
             break;
+        }
+        header_bytes += read;
+        if header_bytes > MAX_HEADER_BYTES || read > MAX_LINE_BYTES {
+            send(&mut stream, "431 Request Header Fields Too Large", "text/plain; charset=utf-8", b"headers too large");
+            return;
         }
         let trimmed = header.trim();
         if trimmed.is_empty() {
             break;
         }
-        if let Some(value) = trimmed.to_ascii_lowercase().strip_prefix("content-length:") {
+        let lowered = trimmed.to_ascii_lowercase();
+        if let Some(value) = lowered.strip_prefix("content-length:") {
             content_length = value.trim().parse().unwrap_or(0);
+        } else if let Some(value) = trimmed.get(..7) {
+            if value.eq_ignore_ascii_case("origin:") {
+                origin = Some(trimmed[7..].trim().to_string());
+            }
         }
+    }
+    if content_length > MAX_BODY_BYTES {
+        send(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", b"body too large");
+        return;
     }
     let mut body = vec![0u8; content_length];
     if content_length > 0 && reader.read_exact(&mut body).is_err() {
+        return;
+    }
+
+    // 浏览器发起的跨站 POST 会带 Origin，据此挡掉 CSRF；
+    // curl 等非浏览器客户端不带该头，仍然可用。
+    if method == "POST" && !origin_allowed(origin.as_deref()) {
+        send(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"cross-origin request rejected");
         return;
     }
 
@@ -134,7 +177,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
 
     match (method.as_str(), path) {
         ("GET", "/api/health") => {
-            let guard = app.state.lock().unwrap();
+            let guard = lock(&app.state);
             let health = Health {
                 ok: true,
                 version: guard.version,
@@ -144,7 +187,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         }
         ("GET", "/api/state") => {
             let since = query_value(query, "since").and_then(|v| v.parse::<u64>().ok());
-            let guard = app.state.lock().unwrap();
+            let guard = lock(&app.state);
             if since.is_some_and(|since| since == guard.version) {
                 send_json(
                     &mut stream,
@@ -196,19 +239,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
             let _ = stream.flush();
             std::process::exit(0);
         }
-        ("GET", "/api/stats") => {
-            let guard = app.state.lock().unwrap();
-            send_json(
-                &mut stream,
-                200,
-                &serde_json::json!({
-                    "uptime_ms": app.started.elapsed().as_millis() as u64,
-                    "version": guard.version,
-                    "scanning": guard.scanning,
-                    "duration_ms": guard.duration_ms,
-                }),
-            );
-        }
+
         ("GET", _) => match lookup_asset(path) {
             Some((bytes, mime)) => send(&mut stream, "200 OK", mime, bytes),
             None => send(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"not found"),
@@ -222,6 +253,17 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
     }
 }
 
+/// 只允许本机来源的 POST：挡掉任意网页对 127.0.0.1 发起的简单请求（CSRF）。
+fn origin_allowed(origin: Option<&str>) -> bool {
+    let Some(origin) = origin else {
+        return true;
+    };
+    let lowered = origin.to_ascii_lowercase();
+    let host_port = lowered.split("://").nth(1).unwrap_or("");
+    let host_port = host_port.split('/').next().unwrap_or("");
+    let host = host_port.rsplit_once(':').map_or(host_port, |(name, _)| name);
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
@@ -235,12 +277,8 @@ fn lookup_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
     if let Some((_, bytes)) = ASSETS.iter().find(|(name, _)| *name == key) {
         return Some((bytes, mime_for(key)));
     }
-    // 前端没有路由，但深链接回落到 index.html 更友好
-    if !key.contains('.') {
-        if let Some((_, bytes)) = ASSETS.iter().find(|(name, _)| *name == "index.html") {
-            return Some((bytes, "text/html; charset=utf-8"));
-        }
-    }
+    // 没有前端路由，就不做 SPA 回落：base 是 './'，回落页面在深层路径下
+    // 会去请求 /some/deep/assets/*.js 并 404，不如直接给 404。
     None
 }
 
@@ -296,14 +334,22 @@ mod tests {
     }
 
     #[test]
-    fn serves_index_for_unknown_deep_link() {
+    fn serves_index_at_the_root_only() {
         assert!(lookup_asset("/").is_some());
-        assert!(lookup_asset("/some/deep/link").is_some());
+        assert!(lookup_asset("/index.html").is_some());
+        assert!(lookup_asset("/some/deep/link").is_none());
     }
 
     #[test]
     fn unknown_asset_extension_is_404() {
         assert!(lookup_asset("/missing.js").is_none());
     }
+    #[test]
+    fn rejects_cross_origin_posts() {
+        assert!(origin_allowed(None));
+        assert!(origin_allowed(Some("http://127.0.0.1:7878")));
+        assert!(origin_allowed(Some("http://localhost:7900")));
+        assert!(!origin_allowed(Some("https://evil.example.com")));
+        assert!(!origin_allowed(Some("http://127.0.0.1.evil.com")));
+    }
 }
-
