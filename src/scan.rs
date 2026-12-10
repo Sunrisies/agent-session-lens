@@ -1,0 +1,413 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use crate::adapters::{self, SourceScan};
+use crate::cache::{Cache, CachedSource, CachedWorkspace};
+use crate::model::{SessionRecord, State, Totals};
+use crate::paths;
+use crate::time::{file_ms, now_ms};
+
+const WORKSPACE_TTL_MS: i64 = 6 * 60 * 60 * 1000;
+const MAX_FILES_PER_WORKSPACE: u64 = 400_000;
+const MAX_DEPTH: u8 = 40;
+
+pub fn scan_all(cache: &mut Cache) -> State {
+    let started = Instant::now();
+    let mut scans: Vec<SourceScan> = Vec::new();
+
+    for (id, label, db) in paths::sqlite_sources() {
+        let fingerprint = sqlite_fingerprint(&db);
+        scans.push(cached_or_scan(cache, id, &fingerprint, || {
+            adapters::opencode::scan(id, label, &db)
+        }));
+    }
+
+    let codex_root = paths::codex_root();
+    scans.push(cached_or_scan(
+        cache,
+        "codex",
+        &dir_fingerprint(&codex_root),
+        || adapters::codex::scan(&codex_root),
+    ));
+
+    let gemini_root = paths::gemini_root();
+    scans.push(cached_or_scan(
+        cache,
+        "gemini",
+        &dir_fingerprint(&gemini_root),
+        || adapters::gemini::scan(&gemini_root),
+    ));
+
+    let claude_root = paths::claude_root();
+    scans.push(cached_or_scan(
+        cache,
+        "claude",
+        &dir_fingerprint(&claude_root),
+        || adapters::claude::scan(&claude_root),
+    ));
+
+    let mut sessions: Vec<SessionRecord> = Vec::new();
+    for scan in &mut scans {
+        sessions.append(&mut scan.sessions);
+    }
+
+    let workspace_total = apply_workspaces(&mut sessions, cache);
+
+    let mut sources = Vec::with_capacity(scans.len());
+    for scan in scans {
+        let mut summary = scan.summary;
+        let owned: Vec<&SessionRecord> = sessions
+            .iter()
+            .filter(|s| s.source == summary.id)
+            .collect();
+        summary.sessions = owned.len();
+        summary.payload_bytes = owned.iter().map(|s| s.payload_bytes).sum();
+        summary.workspace_bytes = owned.iter().map(|s| s.workspace_bytes).sum();
+        sources.push(summary);
+    }
+
+    let totals = Totals {
+        sessions: sessions.len(),
+        payload_bytes: sessions.iter().map(|s| s.payload_bytes).sum(),
+        store_bytes: sessions.iter().map(|s| s.store_bytes).sum(),
+        workspace_bytes: workspace_total,
+    };
+
+    // 缓存里存的是工作区体积算完之后的记录，这样下次启动可以直接拿缓存渲染首屏。
+    for summary in &sources {
+        if let Some(entry) = cache.sources.get_mut(&summary.id) {
+            entry.summary = summary.clone();
+            entry.sessions = sessions
+                .iter()
+                .filter(|s| s.source == summary.id)
+                .cloned()
+                .collect();
+        }
+    }
+
+    let mut warnings = Vec::new();
+    for source in &sources {
+        if source.status == "error" {
+            warnings.push(format!(
+                "{} 读取失败：{}",
+                source.label,
+                source.note.clone().unwrap_or_default()
+            ));
+        }
+    }
+
+    State {
+        version: now_ms() as u64,
+        scanning: false,
+        scanned_at: now_ms(),
+        duration_ms: started.elapsed().as_millis() as u64,
+        totals,
+        sources,
+        sessions,
+        warnings,
+    }
+}
+
+/// 首屏用：不碰磁盘指标，只把上次扫描结果直接还原成 State，
+/// 真实扫描在后台线程里进行，完成后由前端按 version 拉取新数据。
+pub fn state_from_cache(cache: &Cache) -> State {
+    let mut sources = Vec::new();
+    let mut sessions: Vec<SessionRecord> = Vec::new();
+    for entry in cache.sources.values() {
+        sources.push(entry.summary.clone());
+        sessions.extend(entry.sessions.iter().cloned());
+    }
+    sources.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let totals = Totals {
+        sessions: sessions.len(),
+        payload_bytes: sessions.iter().map(|s| s.payload_bytes).sum(),
+        store_bytes: sessions.iter().map(|s| s.store_bytes).sum(),
+        workspace_bytes: sessions.iter().map(|s| s.workspace_bytes).sum(),
+    };
+
+    State {
+        version: 0,
+        scanning: true,
+        scanned_at: 0,
+        duration_ms: 0,
+        totals,
+        sources,
+        sessions,
+        warnings: Vec::new(),
+    }
+}
+
+fn cached_or_scan(
+    cache: &mut Cache,
+    id: &str,
+    fingerprint: &str,
+    run: impl FnOnce() -> SourceScan,
+) -> SourceScan {
+    if let Some(entry) = cache.sources.get(id) {
+        if entry.fingerprint == fingerprint {
+            return SourceScan {
+                summary: entry.summary.clone(),
+                sessions: entry.sessions.clone(),
+            };
+        }
+    }
+    let scan = run();
+    cache.sources.insert(
+        id.to_string(),
+        CachedSource {
+            fingerprint: fingerprint.to_string(),
+            summary: scan.summary.clone(),
+            sessions: scan.sessions.clone(),
+        },
+    );
+    scan
+}
+
+fn sqlite_fingerprint(db: &Path) -> String {
+    let mut parts = Vec::new();
+    for suffix in ["", "-wal"] {
+        let mut path = db.as_os_str().to_os_string();
+        path.push(suffix);
+        let meta = std::fs::metadata(Path::new(&path));
+        match meta {
+            Ok(meta) => parts.push(format!("{}:{}", meta.len(), file_ms(meta.modified()))),
+            Err(_) => parts.push("-".to_string()),
+        }
+    }
+    parts.join("|")
+}
+
+fn dir_fingerprint(root: &Path) -> String {
+    if !root.is_dir() {
+        return "missing".to_string();
+    }
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut newest = 0i64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() {
+                files += 1;
+                if let Ok(meta) = entry.metadata() {
+                    bytes += meta.len();
+                    newest = newest.max(file_ms(meta.modified()));
+                }
+            }
+        }
+    }
+    format!("{files}:{bytes}:{newest}")
+}
+
+fn normalize(path: &str) -> String {
+    path.trim()
+        .trim_end_matches(['\\', '/'])
+        .to_lowercase()
+        .replace('/', "\\")
+}
+
+fn is_dangerous(key: &str) -> bool {
+    let trimmed = key.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() || trimmed == "\\" {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
+    let now = now_ms();
+    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, session) in sessions.iter().enumerate() {
+        let Some(directory) = session.directory.as_deref() else {
+            continue;
+        };
+        let key = normalize(directory);
+        if key.is_empty() {
+            continue;
+        }
+        groups.entry(key).or_default().push(idx);
+    }
+
+    let mut resolved: HashMap<String, (u64, String)> = HashMap::new();
+    let mut pending: Vec<(String, PathBuf)> = Vec::new();
+
+    for (key, indices) in &groups {
+        if is_dangerous(key) {
+            // 有些会话的 directory 直接是盘符根目录（实测 mimocode 里有 59 个是 "/"），
+            // 扫它会等于扫整块盘，必须挡掉。
+            resolved.insert(key.clone(), (0, "denied".to_string()));
+            continue;
+        }
+        let newest = indices
+            .iter()
+            .map(|&i| sessions[i].updated_at)
+            .max()
+            .unwrap_or(0);
+        if let Some(hit) = cache.workspaces.get(key) {
+            if now - hit.measured_at < WORKSPACE_TTL_MS && hit.measured_at >= newest {
+                resolved.insert(key.clone(), (hit.bytes, hit.state.clone()));
+                continue;
+            }
+        }
+        let Some(directory) = sessions[indices[0]].directory.clone() else {
+            continue;
+        };
+        pending.push((key.clone(), PathBuf::from(directory)));
+    }
+
+    let measured: Mutex<Vec<(String, Option<u64>)>> = Mutex::new(Vec::new());
+    if !pending.is_empty() {
+        let queue = Mutex::new(pending.into_iter());
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(2, 8);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let next = {
+                            let mut guard = queue.lock().unwrap();
+                            guard.next()
+                        };
+                        let Some((key, path)) = next else { break };
+                        let bytes = measure_dir(&path);
+                        measured.lock().unwrap().push((key, bytes));
+                    }
+                });
+            }
+        });
+    }
+
+    for (key, bytes) in measured.into_inner().unwrap() {
+        let (value, state) = match bytes {
+            Some(bytes) => (bytes, "measured".to_string()),
+            None => (0u64, "denied".to_string()),
+        };
+        resolved.insert(key.clone(), (value, state.clone()));
+        cache.workspaces.insert(
+            key,
+            CachedWorkspace {
+                bytes: value,
+                measured_at: now,
+                state,
+            },
+        );
+    }
+
+    let mut total = 0u64;
+    for (key, indices) in groups {
+        let (bytes, state) = resolved
+            .get(&key)
+            .cloned()
+            .unwrap_or((0, "pending".to_string()));
+        let mut ordered = indices;
+        ordered.sort_by_key(|&i| std::cmp::Reverse(sessions[i].updated_at));
+        for (rank, idx) in ordered.into_iter().enumerate() {
+            if rank == 0 {
+                sessions[idx].workspace_bytes = bytes;
+                sessions[idx].workspace_state = state.clone();
+                total += bytes;
+            } else {
+                sessions[idx].workspace_bytes = 0;
+                sessions[idx].workspace_state = "shared".to_string();
+            }
+        }
+    }
+    total
+}
+
+fn measure_dir(root: &Path) -> Option<u64> {
+    let mut total = 0u64;
+    let mut files = 0u64;
+    let mut stack = vec![(root.to_path_buf(), 0u8)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > MAX_DEPTH {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push((entry.path(), depth + 1));
+            } else if file_type.is_file() {
+                files += 1;
+                if files > MAX_FILES_PER_WORKSPACE {
+                    return None;
+                }
+                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    Some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_drive_roots_as_dangerous() {
+        assert!(is_dangerous("c:"));
+        assert!(is_dangerous("d:"));
+        assert!(is_dangerous("\\"));
+        assert!(is_dangerous(""));
+                assert!(!is_dangerous("c"));
+assert!(!is_dangerous("d:\\project\\app"));
+    }
+
+    #[test]
+    fn normalizes_windows_paths() {
+        assert_eq!(normalize(" D:\\Project\\App\\ "), "d:\\project\\app");
+        assert_eq!(normalize("D:/Project/App"), "d:\\project\\app");
+    }
+
+    #[test]
+    fn shares_workspace_bytes_across_sessions_of_same_dir() {
+        let dir = std::env::temp_dir().join(format!("asl-ws-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.bin"), vec![0u8; 1024]).unwrap();
+
+        let mut cache = Cache::default();
+        let mut sessions = vec![
+            make_session("newer", &dir, 2_000),
+            make_session("older", &dir, 1_000),
+        ];
+        let total = apply_workspaces(&mut sessions, &mut cache);
+
+        assert_eq!(total, 1024);
+        assert_eq!(sessions[0].workspace_state, "measured");
+        assert_eq!(sessions[0].workspace_bytes, 1024);
+        assert_eq!(sessions[1].workspace_state, "shared");
+        assert_eq!(sessions[1].workspace_bytes, 0);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn make_session(id: &str, dir: &Path, updated: i64) -> SessionRecord {
+        let mut session = SessionRecord::new(id.to_string(), "test", "test");
+        session.directory = Some(dir.to_string_lossy().to_string());
+        session.updated_at = updated;
+        session
+    }
+}
+

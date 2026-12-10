@@ -1,0 +1,185 @@
+---
+feature: agent-session-lens
+status: in-progress
+updated: 2026-12-10
+source: feat/v1
+---
+
+# Agent 会话总览（agent-session-lens）
+
+## Report
+
+[Not finalized yet]
+
+## [S1] Problem
+
+本机同时装着多个 AI 编码 agent：MiMo Desktop/MiMoCode、opencode、kilo、Codex、Gemini CLI、Claude Code。每家的会话都存在自己的一套目录和格式里（SQLite 库 / JSONL 文件 / zstd 压缩的 rollout），互相不可见。结果是：
+
+- 无法回答"我总共有多少会话"，只能分别打开每个工具的界面各看一遍。
+- 无法回答"这些会话一共吃掉多少磁盘"，而实测差距极大：opencode 对话正文 127 MB，但整库 1.2 GB；会话工作区目录单独就有 6.8 GB。
+- 无法回答"哪个会话最占地方、什么时候建的"，而单个会话最大已到 29 MB 正文 / 64 MB rollout 文件。
+
+需要的是一个只读、本地、跨 agent 的统一视图：一屏列出全部会话，带体积、创建时间、来源、工作区，并且能按体积排序找出真正的空间大户。
+
+## [S2] Design
+
+### S2.1 进程形态与技术边界
+
+单个 Rust 二进制 `agent-session-lens`，把 React 前端构建产物内嵌进去，一个 exe 即完整工具。
+
+- HTTP 服务用 `std::net::TcpListener` + 自建固定线程池，不引入 tokio / axum / hyper。
+- 外部依赖只允许四个，且每个都有不可替代的理由：
+  - `rusqlite`（feature `bundled`）：标准库无法读 SQLite，这是核心数据源。
+  - `serde` + `serde_json`：message/part 的 `data` 列、Codex/Gemini/Claude 的 JSONL 全是 JSON。
+  - `zstd`：Codex 的 140 个 rollout 是 `.jsonl.zst`，不解压就拿不到会话元数据。
+- 时间格式化交给前端（`Intl.DateTimeFormat`），后端只传 epoch 毫秒，避免为日历换算引入 chrono。
+- 静态资源在 `build.rs` 里遍历 `web/dist/`，生成 `include_bytes!` 表编进二进制；`dist` 缺失时 build.rs 自动调用 npm 构建。
+
+运行模式：`--serve`（默认，端口 7878，占用则 7879…7888 顺延）、`--once`（扫描一次，JSON 打到 stdout，供测试与脚本用）、`--install-autostart`、`--remove-autostart`、`--open`、`--port N`、`--delayed`（启动前先等 15 秒，供开机自启使用，见 S2.8）。
+
+release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控制台窗口，日志写入 `%LOCALAPPDATA%\agent-session-lens\app.log`；调试构建保留控制台，`--once` 的标准输出只在调试构建可见。
+
+### S2.2 数据源发现
+
+按 `%USERPROFILE%` 环境变量推导路径，不硬编码用户名。每个源独立探测，探测失败或格式不符时该源以 `status: missing | error` 出现在界面，不静默隐藏。
+
+| source_id | 路径 | 类型 |
+|---|---|---|
+| `mimocode` | `~/.local/share/mimocode/mimocode.db` | SQLite（opencode 系 schema） |
+| `opencode` | `~/.local/share/opencode/opencode.db` | SQLite（同 schema） |
+| `kilo` | `~/.local/share/kilo/kilo.db` | SQLite（同 schema） |
+| `codex` | `~/.codex/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl[.zst]` | JSONL |
+| `gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | JSONL（`$set` 增量补丁格式） |
+| `claude` | `~/.claude/projects/<slug>/<uuid>.jsonl` | JSONL |
+
+只读保证：SQLite 一律以 `file:<path>?mode=ro` 打开并设 `busy_timeout=2000`。读取方不应写对方的库；若因 WAL 恢复失败则降级为该源 `error`，不重试写入。
+
+### S2.3 会话记录契约
+
+`GET /api/state` 返回：
+
+```json
+{
+  "version": 1723,
+  "scanning": false,
+  "scanned_at": 1796870813644,
+  "duration_ms": 4210,
+  "totals": { "sessions": 2681, "payload_bytes": 0, "store_bytes": 0, "workspace_bytes": 0 },
+  "sources": [ { "id": "opencode", "label": "opencode", "kind": "sqlite",
+                 "root": "C:\\...\\opencode.db", "status": "ok",
+                 "sessions": 534, "db_bytes": 1281600000, "payload_bytes": 133632000,
+                 "workspace_bytes": 0, "note": null } ],
+  "sessions": [
+    { "id": "ses_ffe5f330f57cbffe", "source": "mimocode",
+      "title": "这个项目目前存在什么问题？",
+      "directory": "D:\\orca\\daili\\sensenova-proxy",
+      "created_at": 1796123456789, "updated_at": 1796870813644,
+      "messages": 1358, "parts": 7300,
+      "payload_bytes": 13504304, "store_bytes": 34750000, "workspace_bytes": 812000,
+      "workspace_state": "measured",
+      "models": ["claude-opus-4-8"], "tokens": 1234567,
+      "archived": false, "parent_id": null,
+      "breakdown": { "tool": 11200000, "text": 1200000, "reasoning": 70000, "file": 0 },
+      "locator": "C:\\Users\\hover\\.local\\share\\mimocode\\mimocode.db" }
+  ]
+}
+```
+
+字段口径：
+
+- `payload_bytes`：会话正文的精确字节，等于该会话所有 `message.data` + `part.data` 的 UTF-8 字节数（`length(cast(data as blob))`，用字符数会少算中文）；JSONL 源为文件字节数，Codex 的 `.zst` 取解压后字节数。
+- `store_bytes`：会话在源存储里的实际占地。JSONL 源精确（就是文件字节数，Codex 为压缩后大小）；SQLite 源为“整库字节 × 该会话 payload 占比”，属估算，UI 必须标注。整库字节含 `-wal`。
+- `workspace_bytes`：`directory` 递归大小。`workspace_state` 取值 `measured` / `shared`（同一目录已被别的会话计入，本会话显示 0 但标记为共享）/ `denied`（无权限、或是盘符根目录、或文件数超上限）/ `pending`。
+- `tokens`：SQLite 源取 `message.data.tokens` 的 input+output+reasoning 之和；Codex 取最后一个 `token_count` 的累计值；Gemini / Claude 为 null。
+- `id`：SQLite 源用会话主键；JSONL 源用**相对数据源根目录的路径**（去扩展名），这是唯一能保证跨文件唯一的选择。
+
+### S2.4 空间口径与去重
+
+三层指标并列显示，缺一不可，因为它们的量级和含义完全不同（本机实测：opencode 正文 127 MB、整库 1.2 GB、全部工作区 6.8 GB）。
+
+工作区目录去重规则：按规范化后的绝对路径（小写、去尾斜杠）建表，第一个遇到该目录的会话（按 `updated_at` 降序）取得 `measured` 与字节数，其余同目录会话标 `shared` 且不计入总量，保证汇总不与明细矛盾。
+
+### S2.5 各源字段映射
+
+SQLite 族（`mimocode` / `opencode` / `kilo` 共用）：`session.title`、`session.directory`、`session.time_created`、`session.time_updated`、`session.time_archived`、`session.parent_id`；会话聚合 `count(message)` / `count(part)` / `sum(length(data))`；`breakdown` 按 `json_extract(part.data,'$.type')` 分组；`models` 取 `message.data.modelID` 去重。
+
+Codex：逐文件流式解码（`.jsonl.zst` 走 zstd），首行 `type=session_meta` 取 `payload.cwd` 与 `payload.timestamp`；`updated_at` 取文件 mtime；模型取首个 `event_msg.thread_settings_applied.thread_settings.model`；tokens 取最后一个 `payload.type=token_count` 的 `info.total_token_usage.total_tokens`；标题取首个 `response_item` 且 `payload.role=user` 的 `content[].text`（清洗注入块后）；`parts` 为行数，`messages` 为 `payload.type=message` 的行数。
+
+Gemini：首行给 `startTime` / `lastUpdated`；工作区取同项目目录下的 `.project_root` 内容；标题取首个 `type=user` 的 `content[].text`（会剥掉 `<session_context>` 块，桩会话因此回落到“目录名（无标题会话）”）；`messages` 取 `$set.messages` 数组长度的最大值。
+
+Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `message.content` 文本作标题；文件按行流式统计，不整体载入内存。
+
+### S2.6 缓存与增量刷新
+
+缓存文件 `%LOCALAPPDATA%\agent-session-lens\cache.json`，只含派生数据，可随时删除。
+
+- SQLite payload 聚合以 `(路径, 文件大小, mtime)` 为失效键；键未变则直接复用，避免每次启动都扫 194 MB 的 `part` 表。
+- 工作区目录大小缓存 6 小时 TTL，且 `updated_at` 变化时强制重算。
+- 启动流程：先返回缓存内容（`version` 已有值）让首屏立刻可用，同时后台线程全量重扫，完成后 `version` 自增，前端轮询 `/api/state?since=<version>` 获取新数据。
+- 后台每 5 分钟自动增量重扫一次；UI 右上角提供手动刷新。
+
+### S2.7 HTTP 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/state?since=N` | `since` 等于当前 `version` 时返回 `{"unchanged": true}`，否则完整快照 |
+| POST | `/api/rescan` | 触发后台重扫，立即返回 |
+| GET | `/api/autostart` | `{"enabled": bool, "task": "AgentSessionLens"}` |
+| POST | `/api/autostart` | body `{"enabled": bool}`，写入或移除 HKCU Run 键 |
+| GET | `/api/health` | `{"ok": true, "version": N}` |
+| GET | `/*` | 内嵌静态资源，未知路径回落 `index.html` |
+
+仅监听 `127.0.0.1`，不做鉴权；同时带 `Cache-Control: no-store` 于 API 响应。
+
+### S2.8 开机自启
+
+用用户级注册表 Run 键，纯 `std::process::Command` 调 `reg.exe`：
+
+- 写入：`reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v AgentSessionLens /t REG_SZ /d "\"<exe 绝对路径>\" --serve --delayed --no-open" /f`
+- 查询：`reg query HKCU\...\Run /v AgentSessionLens`，退出码 0 视为已启用
+- 删除：`reg delete HKCU\...\Run /v AgentSessionLens /f`
+
+原计划用 `schtasks /SC ONLOGON`，但本机普通权限下 `schtasks /Create` 直接返回 `Access is denied`（已验证最小参数与带 `/RU` 两种写法均被拒），因此改用 HKCU Run 键：同样是登录时启动、同样不需要管理员权限，且不需要命令行包装（避免 flash 控制台窗口）。计划任务能提供的“延迟 15 秒”改由程序内的 `--delayed` 参数实现。
+
+写操作是幂等的：执行后重新读一次注册表状态，只要达到期望状态就返回成功（例如删除一个不存在的值时 `reg` 返回非 0 也不算失败）。
+
+### S2.9 错误与边界
+
+- 源不存在：界面显示为“未发现”，仍需展示路径，方便用户确认是不是装到别处了。
+- JSONL 源的会话 id 取相对路径（见 S2.3），因为 Gemini 的所有文件共用一个 `sessionId`、Codex 同一线程的多个 rollout 分段也会复用 id；用相对路径才能保证全局唯一，否则前端列表 key 冲突会导致行渲染错乱。
+- 单个 JSONL 行解析失败：跳过该行并累加 `parse_errors`，不影响同文件其他行。
+- zst 解码失败：会话记录保留，元数据置空并在详情里标注。
+- 目录无权限或文件数超过 40 万：`workspace_state=denied`，不中断整体扫描。
+- 扫描互斥：同一时刻只允许一个扫描线程，重扫请求在扫描中时被合并。
+
+## [S3] Out of Scope
+
+- Cursor、Qoder、Trae、Copilot 的会话（格式需逐个逆向，本版只留适配器接口）。
+- 会话正文全文检索（mimocode 自己已有 `history_fts`，本工具不复刻）。
+- 任何写操作：删除会话、清理空间、导出会话内容。
+- 上传、联网、多机聚合。
+- 非 Windows 平台的自动启动实现。
+
+## Tasks
+
+- [x] T1: 搭骨架 —— Cargo 工程 + Vite/React/Tailwind/shadcn 前端，`--once` 能输出空结构 JSON — acceptance: `cargo build` 与 `npm run build` 均通过，`--once` 输出合法 JSON (covers: S2.1)
+- [x] T2: HTTP 服务与内嵌静态资源 — acceptance: 启动后浏览器访问 127.0.0.1:7878 打开前端壳，`/api/health` 返回 200 (covers: S2.1, S2.7) (depends: T1)
+- [x] T3: SQLite 族适配器覆盖 mimocode/opencode/kilo — acceptance: `--once` 输出的三个源会话数与本机实测 163/534/33 一致 (covers: S2.2, S2.3, S2.5) (depends: T2)
+- [x] T4: Codex 适配器含 zst 解码 — acceptance: 147 个 rollout 全部出现在结果里，`.zst` 会话能取到 cwd 与时间 (covers: S2.2, S2.5) (depends: T3)
+- [x] T5: Gemini CLI 适配器 — acceptance: 1804 个 session 文件全部列出，工作区来自 `.project_root` (covers: S2.5) (depends: T3)
+- [x] T6: Claude Code 适配器 — acceptance: 目录为空时源状态正常显示为空而非报错；放入样例 jsonl 后能解析出标题/时间/工作区 (covers: S2.5, S2.9) (depends: T3)
+- [x] T7: 三层空间指标 + 工作区目录并行扫描与去重 — acceptance: 汇总的 workspace_bytes 与明细之和一致，同目录多会话只计一次 (covers: S2.4) (depends: T3)
+- [x] T8: 缓存与增量刷新 — acceptance: 二次启动 `duration_ms` 明显低于首次，`/api/state?since=` 在无变化时返回 `unchanged` (covers: S2.6) (depends: T7)
+- [x] T9: 前端汇总卡片、会话表格（排序/搜索/按源筛选）、详情面板与体积可视化 — acceptance: 能按 payload 降序排列并看到各源占比，点击行打开详情 (covers: S2.3, S2.4)
+- [x] T10: 开机自启开关（后端 + 设置面板） — acceptance: 开关打开后 `reg query ...Run /v AgentSessionLens` 退出码为 0，关闭后该值不存在 (covers: S2.8)
+- [x] T11: 解析器单元测试 + 真实环境自检 — acceptance: `cargo test` 全绿；release 构建后用浏览器实走一遍主流程并记录证据
+
+## Journey log
+
+- 探查发现 mimocode / opencode / kilo 用的是同一套 opencode 系 SQLite schema（`session`/`message`/`part`），因此三个源共用一个适配器，而不是三份实现。
+- opencode 整库 1.2 GB 而 `part` 正文只有 127 MB：差额来自 `session_message` 表的同内容副本（181 MB）、索引与空闲页。这证实“正文”和“实际落盘”必须拆成两个指标，任何只报一个数字的设计都会误导用户。
+- 会话体积的主要来源是 `tool` 类型 part（mimocode 119 MB / opencode 104 MB，占 70% 以上），不是用户对话本身。所以详情里必须给出 part 类型分解，否则用户不知道该清什么。
+- `~/.claude/projects` 当前为空（历史上 36 个会话已被导入 mimocode 库，`external_import` 表里留有原始路径）。Claude 适配器按公开格式实现，靠单元测试样例覆盖，无法靠实机数据验证。
+- 计划任务方案撞墙：本机普通权限下 `schtasks /Create /SC ONLOGON` 直接返回 `Access is denied`（最小参数与带 `/RU` 都已验证），遂改为 HKCU 的 Run 键，延迟改由程序内 `--delayed` 承担。这说明“登录自启”这类需求要先验证权限，再谈实现方式。
+- 首次自检发现严重契约缺陷：JSONL 源用文件内的 `sessionId` 当会话 id，但 Gemini 的 1804 个文件共用一个 `a2a-server`、Codex 同一线程的多个 rollout 分段也复用 id，2681 条记录只有 843 个唯一键。前端用 `${source}:${id}` 当 React key，重复 key 导致表格行不回收（界面显示 130 行而数据只有 100 行）。修复方式是把 JSONL 源的 id 改成相对路径。教训：跨源聚合时，任何“看起来像主键”的字段都要先验证唯一性。
+- 后端曾在成功响应里把提示文案塞进 `detail`，而前端把非空 `detail` 一律当作失败原因，于是开关成功却显示“变更失败”。`detail` 的语义固定为失败原因，成功时留空。
