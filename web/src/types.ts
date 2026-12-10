@@ -44,6 +44,8 @@ export type SessionRecord = {
   store_bytes: number;
   workspace_bytes: number;
   workspace_state: WorkspaceState | string;
+  /** 工作区体积的统计时刻（epoch ms），工作区有缓存，界面用它说明新鲜度 */
+  workspace_measured_at: number | null;
   models: string[];
   tokens: number | null;
   archived: boolean;

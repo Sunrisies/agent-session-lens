@@ -20,6 +20,8 @@ fn main() {
     println!("cargo:rerun-if-changed=web/src");
     println!("cargo:rerun-if-changed=web/index.html");
     println!("cargo:rerun-if-changed=web/package.json");
+    // 前端产物换哈希后，旧的 assets.rs 会指向已删除的文件；必须跟着 dist 变化重建。
+    println!("cargo:rerun-if-changed=web/dist");
     println!("cargo:rerun-if-env-changed=ASL_SKIP_WEB_BUILD");
 
     if env::var_os("ASL_SKIP_WEB_BUILD").is_none() && needs_build(&web, &dist) {

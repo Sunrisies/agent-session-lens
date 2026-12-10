@@ -229,6 +229,7 @@ function buildSessions(): SessionRecord[] {
         store_bytes: isSqlite ? payload : Math.round(payload * between(1.01, 1.08)),
         workspace_bytes: workspaceBytes,
         workspace_state: workspaceState,
+        workspace_measured_at: workspaceState === "measured" ? now - Math.round(rand() * 5_000_000) : null,
         models,
         tokens: isSqlite ? Math.round(payload / between(3.2, 4.6)) : null,
         archived: rand() < 0.055,

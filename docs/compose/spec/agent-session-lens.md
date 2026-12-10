@@ -87,7 +87,7 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
       "created_at": 1796123456789, "updated_at": 1796870813644,
       "messages": 1358, "parts": 7300,
       "payload_bytes": 13504304, "store_bytes": 34750000, "workspace_bytes": 812000,
-      "workspace_state": "measured",
+      "workspace_state": "measured", "workspace_measured_at": 1796870813644,
       "models": ["claude-opus-4-8"], "tokens": 1234567,
       "archived": false, "parent_id": null,
       "breakdown": { "tool": 11200000, "text": 1200000, "reasoning": 70000, "file": 0 },
@@ -100,7 +100,8 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
 
 - `payload_bytes`：会话正文的精确字节，等于该会话所有 `message.data` + `part.data` 的 UTF-8 字节数（`length(cast(data as blob))`，用字符数会少算中文）；JSONL 源为文件字节数，Codex 的 `.zst` 取解压后字节数。
 - `store_bytes`：会话在源存储里的实际占地。JSONL 源精确（就是文件字节数，Codex 为压缩后大小）；SQLite 源为“整库字节 × 该会话 payload 占比”，属估算，UI 必须标注。整库字节含 `-wal`。
-- `workspace_bytes`：`directory` 递归大小。`workspace_state` 取值 `measured` / `shared`（同一目录已被别的会话计入，本会话显示 0 但标记为共享）/ `denied`（无权限、或是盘符根目录、或文件数超上限）/ `pending`。
+- `workspace_bytes`：`directory` 递归大小。`workspace_state` 取值 `measured` / `shared`（同一目录已被别的会话计入，本会话显示 0 但标记为共享）/ `denied`（无权限、或是盘符根目录、或文件数超 150 万）/ `pending`。
+- `workspace_measured_at`：该体积的测量时刻。工作区有 6 小时缓存，界面必须显示"统计于 N 前"，否则用户会把旧值当成现值。
 - `tokens`：SQLite 源取 `message.data.tokens` 的 input+output+reasoning 之和；Codex 取最后一个 `token_count` 的累计值；Gemini / Claude 为 null。
 - `id`：SQLite 源用会话主键；JSONL 源用**相对数据源根目录的路径**（去扩展名），这是唯一能保证跨文件唯一的选择。
 
@@ -126,6 +127,7 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 
 - SQLite payload 聚合以 `(路径, 文件大小, mtime)` 为失效键；键未变则直接复用，避免每次启动都扫 194 MB 的 `part` 表。
 - 工作区目录大小缓存 6 小时 TTL，且 `updated_at` 变化时强制重算。
+- 未成功统计（目录不存在/无权限/文件过多）的结果只缓存 30 分钟就重试：实测有一个可读目录因为一次失败被缓存成 `denied`，6 小时内一直显示"未统计"。
 - 启动流程：先用缓存内容渲染首屏（此时 `version` 为 0，表示本进程还没有完成过扫描），后台线程全量重扫完成后 `version` 变成扫描时间戳，前端轮询 `/api/state?since=<version>` 取新数据。
 - 后台每 5 分钟自动增量重扫一次；UI 右上角提供手动刷新。
 
@@ -197,3 +199,6 @@ Claude Code：逐行 JSON，`cwd`、`timestamp`、首条 `type=user` 的 `messag
 - 后端曾在成功响应里把提示文案塞进 `detail`，而前端把非空 `detail` 一律当作失败原因，于是开关成功却显示“变更失败”。`detail` 的语义固定为失败原因，成功时留空。
 - 独立审查又抓出四个真问题，全部已修：①Gemini 的 `breakdown` 在 `for item in items` 里累加整行字节，一行塞几十条消息时分解量被放大约 N 倍（改为每行只计一次，并补回归测试）；②Codex 的 `tokens` 被 `is_none()` 守卫住，取到的是第一个 `token_count` 而不是最后的累计值（改为一直覆盖，补双 token_count 测试）；③zst 解码失败时整个会话被丢弃，违反 S2.9（改为保留一条只有文件信息的记录，标题标“文件无法解析”）；④`/api/quit`、`/api/rescan`、`/api/autostart` 这类 POST 端点没有来源校验，任意网页都能对 127.0.0.1 发起 CSRF（加 Origin 校验，顺带删掉未被使用的 `/api/stats`，并给请求行/头/体加上限）。
 - 「字节分解」这类指标的通用教训：分解必须按“容器行”计价，一行里有多少个条目都不能重复计入整行长度，否则明细会超过总量，而这正是用户最不信任的一类错误。
+- 交付后做了一次独立数据核对（`verify_accuracy.py`）：用 Python 直接读原始数据源重算，与工具输出逐条比对。口径本身是正确的（SQLite 逐会话字节/条数/tokens 精确、Codex 解压字节与时间戳零误差、128 个工作区目录逐个吻合），但抓到三个真问题：①`denied` 结果被缓存 6 小时，导致一个完全可读的目录（548,555 个小文件 / 30.8 MB）长期显示“未统计”；②40 万文件的上限过低，正好把这种碎文件目录挡在外面；③`build.rs` 没有声明 `web/dist` 为依赖，前端产物换哈希后 `cargo build` 直接报“找不到文件”。三处都已修复，文件上限提到 150 万。
+- 核对过程反复踩到的教训：**快照类工具的数字永远比“现在”旧**。本对话每分钟都在往 mimocode.db 写，任何对比都会差几 MB。正确做法是区分“快照后被写入导致的增长”和“算错”，而不是拿绝对相等当判据。
+- 顺带把工作区的新鲜度暴露出来（`workspace_measured_at`）：6 小时缓存下，用户看到 5.07 GB 时需要知道这是 5 分钟前量的还是 5 小时前量的。

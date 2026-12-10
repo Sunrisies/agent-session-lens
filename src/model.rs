@@ -76,6 +76,8 @@ pub struct SessionRecord {
     pub store_bytes: u64,
     pub workspace_bytes: u64,
     pub workspace_state: String,
+    /// 工作区体积是什么时候统计的；工作区有 6 小时缓存，界面要能看出新鲜度。
+    pub workspace_measured_at: Option<i64>,
     pub models: Vec<String>,
     pub tokens: Option<u64>,
     pub archived: bool,
@@ -99,6 +101,7 @@ impl SessionRecord {
             store_bytes: 0,
             workspace_bytes: 0,
             workspace_state: "pending".to_string(),
+            workspace_measured_at: None,
             models: Vec::new(),
             tokens: None,
             archived: false,

@@ -10,7 +10,10 @@ use crate::paths;
 use crate::time::{file_ms, now_ms};
 
 const WORKSPACE_TTL_MS: i64 = 6 * 60 * 60 * 1000;
-const MAX_FILES_PER_WORKSPACE: u64 = 400_000;
+/// 未统计成功（目录不存在 / 无权限 / 文件太多）的结果不能缓存太久，
+/// 否则可读的目录会因为一次失败长期显示成"未统计"。
+const WORKSPACE_RETRY_MS: i64 = 30 * 60 * 1000;
+const MAX_FILES_PER_WORKSPACE: u64 = 1_500_000;
 const MAX_DEPTH: u8 = 40;
 
 pub fn scan_all(cache: &mut Cache) -> State {
@@ -247,14 +250,14 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
         groups.entry(key).or_default().push(idx);
     }
 
-    let mut resolved: HashMap<String, (u64, String)> = HashMap::new();
+    let mut resolved: HashMap<String, (u64, String, i64)> = HashMap::new();
     let mut pending: Vec<(String, PathBuf)> = Vec::new();
 
     for (key, indices) in &groups {
         if is_dangerous(key) {
             // 有些会话的 directory 直接是盘符根目录（实测 mimocode 里有 59 个是 "/"），
             // 扫它会等于扫整块盘，必须挡掉。
-            resolved.insert(key.clone(), (0, "denied".to_string()));
+            resolved.insert(key.clone(), (0, "denied".to_string(), now));
             continue;
         }
         let newest = indices
@@ -263,8 +266,14 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
             .max()
             .unwrap_or(0);
         if let Some(hit) = cache.workspaces.get(key) {
-            if now - hit.measured_at < WORKSPACE_TTL_MS && hit.measured_at >= newest {
-                resolved.insert(key.clone(), (hit.bytes, hit.state.clone()));
+            // 成功的测量有 6 小时有效期；失败的只压 30 分钟就去重试。
+            let fresh = if hit.state == "measured" {
+                now - hit.measured_at < WORKSPACE_TTL_MS && hit.measured_at >= newest
+            } else {
+                now - hit.measured_at < WORKSPACE_RETRY_MS
+            };
+            if fresh {
+                resolved.insert(key.clone(), (hit.bytes, hit.state.clone(), hit.measured_at));
                 continue;
             }
         }
@@ -303,7 +312,7 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
             Some(bytes) => (bytes, "measured".to_string()),
             None => (0u64, "denied".to_string()),
         };
-        resolved.insert(key.clone(), (value, state.clone()));
+        resolved.insert(key.clone(), (value, state.clone(), now));
         cache.workspaces.insert(
             key,
             CachedWorkspace {
@@ -316,16 +325,17 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
 
     let mut total = 0u64;
     for (key, indices) in groups {
-        let (bytes, state) = resolved
+        let (bytes, state, measured_at) = resolved
             .get(&key)
             .cloned()
-            .unwrap_or((0, "pending".to_string()));
+            .unwrap_or((0, "pending".to_string(), 0));
         let mut ordered = indices;
         ordered.sort_by_key(|&i| std::cmp::Reverse(sessions[i].updated_at));
         for (rank, idx) in ordered.into_iter().enumerate() {
             if rank == 0 {
                 sessions[idx].workspace_bytes = bytes;
                 sessions[idx].workspace_state = state.clone();
+                sessions[idx].workspace_measured_at = if measured_at > 0 { Some(measured_at) } else { None };
                 total += bytes;
             } else {
                 sessions[idx].workspace_bytes = 0;
@@ -419,5 +429,54 @@ assert!(!is_dangerous("d:\\project\\app"));
         session.updated_at = updated;
         session
     }
-}
+    #[test]
+    fn retries_denied_workspaces_after_the_short_window() {
+        let dir = std::env::temp_dir().join(format!("asl-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.bin"), vec![0u8; 2048]).unwrap();
 
+        let mut cache = Cache::default();
+        cache.workspaces.insert(
+            normalize(&dir.to_string_lossy()),
+            CachedWorkspace {
+                bytes: 0,
+                measured_at: now_ms() - 31 * 60 * 1000,
+                state: "denied".to_string(),
+            },
+        );
+
+        let mut sessions = vec![make_session("s1", &dir, 0)];
+        let total = apply_workspaces(&mut sessions, &mut cache);
+
+        assert_eq!(total, 2048, "过期的 denied 应该被重新测量");
+        assert_eq!(sessions[0].workspace_state, "measured");
+        assert!(sessions[0].workspace_measured_at.is_some());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reuses_recent_denied_workspaces() {
+        let dir = std::env::temp_dir().join(format!("asl-noretry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.bin"), vec![0u8; 4096]).unwrap();
+
+        let mut cache = Cache::default();
+        cache.workspaces.insert(
+            normalize(&dir.to_string_lossy()),
+            CachedWorkspace {
+                bytes: 0,
+                measured_at: now_ms() - 5 * 60 * 1000,
+                state: "denied".to_string(),
+            },
+        );
+
+        let mut sessions = vec![make_session("s1", &dir, 0)];
+        let total = apply_workspaces(&mut sessions, &mut cache);
+
+        assert_eq!(total, 0, "刚失败过的目录不必每轮都重扫");
+        assert_eq!(sessions[0].workspace_state, "denied");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

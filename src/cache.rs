@@ -6,7 +6,7 @@ use crate::model::{SessionRecord, SourceSummary};
 use crate::paths;
 
 /// 适配器输出结构或取数逻辑变更时递增，旧缓存自动作废，避免读到过时字段。
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 5;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Cache {

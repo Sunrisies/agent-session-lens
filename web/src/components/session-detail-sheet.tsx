@@ -153,10 +153,12 @@ export function SessionDetailSheet({
     session?.workspace_state === "shared"
       ? "与其它会话共享同一目录，不计入总量"
       : session?.workspace_state === "denied"
-        ? "没有记录工作区路径，或无权限读取、文件过多已跳过"
+        ? "没有记录工作区路径，或无权限读取、文件数超过 150 万已跳过"
         : session?.workspace_state === "pending"
           ? "尚未测量（等待扫描完成）"
-          : "递归统计该目录，同路径已在全局去重";
+          : session?.workspace_measured_at
+            ? `递归统计该目录，同路径已在全局去重 · 统计于 ${formatAgo(session.workspace_measured_at)}`
+            : "递归统计该目录，同路径已在全局去重";
 
   return (
     <Sheet open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
@@ -224,7 +226,7 @@ export function SessionDetailSheet({
                   note={workspaceNote}
                   warning={
                     session.workspace_state === "denied"
-                      ? "目录不可读，本次未计入总量"
+                      ? "目录不可读或文件过多，本次未计入总量"
                       : undefined
                   }
                 />
