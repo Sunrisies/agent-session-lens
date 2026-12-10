@@ -239,3 +239,5 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 
 - 用户要求打包到 mac / Linux / 树莓派，这暴露出代码里有四处 Windows 硬编码（注册表自启、`cmd /c start`、路径转小写+反斜杠、`%LOCALAPPDATA%`）。都改成按平台分支后，用 WSL 里的 Rust 真编了一份 Linux 二进制并实跑：health 200、内嵌前端 200、9 个源正确报 missing、XDG 自启文件写入与删除都正常。这一步说明“能编译”不等于“能跑”，跨平台必须先真跑一次。
 - 顺带发现 Unix 上缓存会写到 `~/AppData/Local`（因为之前直接 fallback 到 Windows 路径），已按 XDG 修正。
+- 首次发布到 GitHub 时 CI 暴露了两个问题：①`util::fallback_title` 的断言写死了 `D:\...`，`Path::file_name` 在 Linux 上不认反斜杠，Linux 测试必然红——跨平台项目的测试也必须按平台取样例；②矩阵里用 `macos-14` 请求 arm64 macOS runner，这个账号直接拿不到，三个 macOS job 未分配 runner 就被取消，注解是 `The configuration 'macos-14-arm64-us-default' is not supported`。改用单个 `macos-latest` job 内部交叉编译两个架构后通过。
+- 另一个 CI 细节：产物名带版本号（`agent-session-lens-v0.1.0-macos-arm64.tar.gz`），但上传步骤的 glob 写成了 `agent-session-lens-macos-*.tar.gz`，构建成功却“没有产物可上传”。上传路径一定要按最终文件名写。
