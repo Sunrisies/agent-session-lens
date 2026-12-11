@@ -81,5 +81,6 @@ arm 目标用 `cross` 交叉编译。打 `v*` 标签会自动创建 Release 并�
 
 - **未支持**：Cursor、GitHub Copilot Chat、腾讯 coding-copilot、kilo-code 扩展（VS Code 版）。这些的会话存在 VS Code 的 `state.vscdb` / globalStorage 里，格式未逆向。
 - Windows 产物依赖 MSVC 运行时（`VCRUNTIME140.dll`），常规系统都有；需要完全零依赖可自行加 `+crt-static` 编译。
+- Linux 产物要求 glibc ≥ 2.18（Ubuntu 18.04+ / Debian 10+ / 树莓派 OS 均可），构建时强制走 cross 容器以保证这一点。
 - 工作区体积有 6 小时缓存，详情里会显示「统计于 N 前」；未成功统计的目录 30 分钟后重试。
 - macOS 的 LaunchAgent 与 `open` 分支未在真机验证过，Linux 与 Windows 已实测。
