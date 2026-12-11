@@ -241,3 +241,5 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 顺带发现 Unix 上缓存会写到 `~/AppData/Local`（因为之前直接 fallback 到 Windows 路径），已按 XDG 修正。
 - 首次发布到 GitHub 时 CI 暴露了两个问题：①`util::fallback_title` 的断言写死了 `D:\...`，`Path::file_name` 在 Linux 上不认反斜杠，Linux 测试必然红——跨平台项目的测试也必须按平台取样例；②矩阵里用 `macos-14` 请求 arm64 macOS runner，这个账号直接拿不到，三个 macOS job 未分配 runner 就被取消，注解是 `The configuration 'macos-14-arm64-us-default' is not supported`。改用单个 `macos-latest` job 内部交叉编译两个架构后通过。
 - 另一个 CI 细节：产物名带版本号（`agent-session-lens-v0.1.0-macos-arm64.tar.gz`），但上传步骤的 glob 写成了 `agent-session-lens-macos-*.tar.gz`，构建成功却“没有产物可上传”。上传路径一定要按最终文件名写。
+- 发布后逐个验证产物又发现一个跨平台陷阱：`actions-rust-cross` 在「目标架构=宿主架构」时会**跳过容器**直接调 cargo，于是 linux-x64 用了 runner 自带的 glibc 2.35，产物要求 `GLIBC_2.34`（Ubuntu 20.04 / Debian 11 直接起不来），而同一套流程编的 arm64/armv7 只要 2.18。加 `force-use-cross: true` 后三种架构统一到 2.18。教训：交叉编译工具链的“自动优化”会静默改变产物的兼容下限，必须拿 `objdump -T | grep GLIBC` 验一遍。
+- 这也是“CI 全绿”不等于“产物可用”的实例：那一轮 workflow 八个 job 全绿、Release 也建好了，但其中一个包的 glibc 要求是老发行版跑不起来的。
