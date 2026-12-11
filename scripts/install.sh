@@ -50,10 +50,33 @@ case "$machine" in
 esac
 
 # ---- 解析版本 ----
+# 依次尝试：releases/latest 的重定向 → GitHub API → 报错提示手动指定。
+# 之所以优先用重定向，是因为匿名调 api.github.com 很容易被 403 限流。
+latest_via_redirect() {
+  if command -v curl >/dev/null 2>&1; then
+    url=$(curl -fsSLI -o /dev/null -w "%{url_effective}" \
+      "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)
+  else
+    url=$(wget --spider -S "https://github.com/${REPO}/releases/latest" 2>&1 \
+      | tr -d "\r" | awk "/^ *[Ll]ocation:/{print \$2}" | tail -1)
+  fi
+  case "$url" in
+    */tag/*) printf "%s" "${url##*/tag/}" ;;
+  esac
+}
+
+latest_via_api() {
+  $FETCH "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+    | grep -o '"tag_name"[^,]*' | head -1 | cut -d'"' -f4
+}
+
 if [ -z "$VERSION" ]; then
-  VERSION="$($FETCH "https://api.github.com/repos/${REPO}/releases/latest" \
-    | grep -o '"tag_name"[^,]*' | head -1 | cut -d'"' -f4)"
-  [ -n "$VERSION" ] || { echo "无法获取最新版本号，请用 --version=vX.Y.Z 指定" >&2; exit 1; }
+  VERSION="$(latest_via_redirect)"
+  [ -n "$VERSION" ] || VERSION="$(latest_via_api)"
+  [ -n "$VERSION" ] || {
+    echo "无法自动获取最新版本号，请用 --version=vX.Y.Z 指定" >&2
+    exit 1
+  }
 fi
 
 URL="https://github.com/${REPO}/releases/download/${VERSION}/agent-session-lens-${VERSION}-${ASSET}.tar.gz"
