@@ -37,7 +37,22 @@
 
 ## 运行
 
-从 Releases 下载对应平台的压缩包，解压后直接运行单个可执行文件（约 3 MB，前端已内嵌，不需要额外文件）：
+**Linux / 树莓派一键安装**（自动选静态 musl 版本，不依赖 glibc）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Sunrisies/agent-session-lens/main/scripts/install.sh | sh
+# 想装成 systemd 服务常驻：
+curl -fsSL .../install.sh | sh -s -- --service
+```
+
+服务只监听 `127.0.0.1`，远程查看用 SSH 隧道：
+
+```bash
+ssh -N -L 7878:127.0.0.1:7878 -p <端口> <用户>@<主机>
+# 然后本地浏览器打开 http://127.0.0.1:7878/
+```
+
+**或者手动**：从 Releases 下载对应平台的压缩包，解压后直接运行单个可执行文件（约 3 MB，前端已内嵌，不需要额外文件）：
 
 ```bash
 ./agent-session-lens            # 启动并打开浏览器，默认 http://127.0.0.1:7878/
@@ -73,6 +88,9 @@ Rust 依赖只有四个：`rusqlite`（bundled SQLite）、`serde`、`serde_json
 | `linux-armv7` | 树莓派 32 位系统 |
 | `macos-arm64` | Apple Silicon |
 | `macos-x64` | Intel Mac |
+| `linux-x64-musl` | 任意 x86_64 Linux（静态链接，不依赖 glibc） |
+| `linux-arm64-musl` | 树莓派 64 位 / arm64（静态链接） |
+| `linux-armv7-musl` | 树莓派 32 位（静态链接） |
 | `windows-x64` | Windows |
 
 arm 目标用 `cross` 交叉编译。打 `v*` 标签会自动创建 Release 并附上全部产物。
@@ -81,6 +99,7 @@ arm 目标用 `cross` 交叉编译。打 `v*` 标签会自动创建 Release 并�
 
 - **未支持**：Cursor、GitHub Copilot Chat、腾讯 coding-copilot、kilo-code 扩展（VS Code 版）。这些的会话存在 VS Code 的 `state.vscdb` / globalStorage 里，格式未逆向。
 - Windows 产物依赖 MSVC 运行时（`VCRUNTIME140.dll`），常规系统都有；需要完全零依赖可自行加 `+crt-static` 编译。
-- Linux 产物要求 glibc ≥ 2.18（Ubuntu 18.04+ / Debian 10+ / 树莓派 OS 均可），构建时强制走 cross 容器以保证这一点。
+- Linux 有两种产物：`*-musl` 是**完全静态链接**（不依赖 glibc，任何发行版都能跑，推荐）；`*-gnu` 要求 glibc ≥ 2.18（Ubuntu 18.04+ / Debian 10+）。
+- 无桌面的服务器（如树莓派）请用 `--service` 装 systemd 服务；界面里那个「开机自启」开关走的是 XDG autostart，只在桌面会话里生效。
 - 工作区体积有 6 小时缓存，详情里会显示「统计于 N 前」；未成功统计的目录 30 分钟后重试。
 - macOS 的 LaunchAgent 与 `open` 分支未在真机验证过，Linux 与 Windows 已实测。

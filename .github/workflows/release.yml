@@ -60,7 +60,24 @@ jobs:
             target: armv7-unknown-linux-gnueabihf
             cross: true
             ext: ""
-          # 普通 Linux x64：也用 cross，否则 runner 自带的 glibc 2.35 会把
+          # 树莓派 64 位（静态链接，不依赖 glibc）
+          - name: linux-arm64-musl
+            os: ubuntu-22.04
+            target: aarch64-unknown-linux-musl
+            cross: true
+            ext: ""
+          # 树莓派 32 位（静态链接）
+          - name: linux-armv7-musl
+            os: ubuntu-22.04
+            target: armv7-unknown-linux-musleabihf
+            cross: true
+            ext: ""
+          # 任意 Linux x64（静态链接，老发行版也能跑）
+          - name: linux-x64-musl
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            cross: true
+            ext: ""          # 普通 Linux x64：也用 cross，否则 runner 自带的 glibc 2.35 会把
           # 二进制的最低要求抬到 GLIBC_2.34，Ubuntu 20.04 / Debian 11 跑不起来
           - name: linux-x64
             os: ubuntu-22.04
