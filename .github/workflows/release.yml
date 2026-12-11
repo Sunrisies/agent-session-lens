@@ -97,6 +97,9 @@ jobs:
           command: build
           target: ${{ matrix.target }}
           args: "--release --locked"
+          # 目标架构与宿主机相同时，cross 默认会跳过容器直接用 runner 的 glibc，
+          # 导致产物要求 GLIBC_2.34；强制走容器才能拿到老的 glibc。
+          force-use-cross: true
 
       - name: 编译（原生）
         if: ${{ !matrix.cross }}
