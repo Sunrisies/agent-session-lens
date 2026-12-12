@@ -218,6 +218,7 @@ function buildSessions(): SessionRecord[] {
 
       sessions.push({
         id: `ses_${profile.id.slice(0, 2)}${Math.floor(rand() * 0xffffffffffff).toString(16)}`,
+        device: "local",
         source: profile.id,
         title: rand() < 0.04 ? "" : pick(TITLES),
         directory: rand() < 0.07 ? null : pick(DIRECTORIES),
@@ -397,6 +398,7 @@ function snapshot(): LensState {
     duration_ms: 4210,
     totals: sum,
     sources,
+    devices: [],
     sessions: SESSIONS,
     warnings: [
       "opencode: 3 个会话的 part.data 不是合法 JSON，已跳过该 part",

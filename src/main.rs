@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adapters;
+mod agent;
 mod autostart;
+mod device;
 mod cache;
 mod http;
 mod model;
@@ -19,6 +21,9 @@ fn main() {
     let mut port = 7878u16;
     let mut open = true;
     let mut delayed = false;
+    let mut agent_endpoint = String::new();
+    let mut agent_token = String::new();
+    let mut agent_interval = 300u64;
 
     let mut index = 0;
     while index < args.len() {
@@ -28,6 +33,35 @@ fn main() {
             "--install-autostart" => mode = "install".to_string(),
             "--remove-autostart" => mode = "remove".to_string(),
             "--delayed" => delayed = true,
+            "--agent" => {
+                mode = "agent".to_string();
+                if let Some(next) = args.get(index + 1) {
+                    if !next.starts_with("--") {
+                        agent_endpoint = next.clone();
+                        index += 1;
+                    }
+                }
+            }
+            "--server" => {
+                mode = "serve".to_string();
+                if let Some(next) = args.get(index + 1) {
+                    if !next.starts_with("--") {
+                        let _ = next;
+                        index += 1;
+                    }
+                }
+            }
+            "--token" => {
+                index += 1;
+                agent_token = args.get(index).cloned().unwrap_or_default();
+            }
+            "--interval" => {
+                index += 1;
+                agent_interval = args
+                    .get(index)
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(300);
+            }
             "--open" => open = true,
             "--no-open" => open = false,
             "--port" => {
@@ -52,6 +86,16 @@ fn main() {
 
     match mode.as_str() {
         "once" => run_once(),
+        "agent" => {
+            if agent_endpoint.is_empty() {
+                agent_endpoint = std::env::var("ASL_SERVER")
+                    .unwrap_or_else(|_| "http://127.0.0.1:7878".to_string());
+            }
+            if agent_token.is_empty() {
+                agent_token = std::env::var("ASL_TOKEN").unwrap_or_default();
+            }
+            agent::run(&agent_endpoint, &agent_token, agent_interval, false);
+        }
         "install" => match autostart::set(true) {
             Ok(state) => log(&format!("开机自启已启用（任务 {}）", state.task)),
             Err(err) => {
@@ -66,7 +110,14 @@ fn main() {
                 std::process::exit(1);
             }
         },
-        _ => run_server(port, open, delayed),
+        _ => {
+            let token = if agent_token.is_empty() {
+                std::env::var("ASL_TOKEN").unwrap_or_default()
+            } else {
+                agent_token
+            };
+            run_server_with_token(port, open, delayed, token);
+        }
     }
 }
 
@@ -78,7 +129,7 @@ fn run_once() {
     println!("{json}");
 }
 
-fn run_server(port: u16, open: bool, delayed: bool) {
+fn run_server_with_token(port: u16, open: bool, delayed: bool, token: String) {
     if delayed {
         // 开机自启时晚一点再启动，避开登录瞬间的磁盘争抢
         std::thread::sleep(std::time::Duration::from_secs(15));
@@ -86,7 +137,7 @@ fn run_server(port: u16, open: bool, delayed: bool) {
     let mut cached = cache::Cache::load();
     let initial = scan::state_from_cache(&cached);
     let known = initial.sessions.len();
-    let app = http::App::new(std::mem::take(&mut cached), initial);
+    let app = http::App::with_mode(std::mem::take(&mut cached), initial, false, token);
 
     let (listener, actual_port) = match http::bind(port) {
         Ok(bound) => bound,
@@ -130,6 +181,8 @@ fn print_help() {
 用法：
   agent-session-lens [--serve] [--port N] [--no-open]
   agent-session-lens --once
+  agent-session-lens --agent http://服务端:7878 --token xxx [--interval 秒]
+  agent-session-lens --serve --token xxx       （中心服务端，启用上报令牌）
   agent-session-lens --install-autostart
   agent-session-lens --remove-autostart
 
@@ -138,6 +191,10 @@ fn print_help() {
   --port N                指定端口，默认 7878，被占用时顺延
   --no-open               不自动打开浏览器
   --delayed               启动前先等 15 秒（供开机自启使用）
+  --agent <url>           作为采集客户端运行，定时上报到中心服务端
+  --server                显式作为中心服务端运行（默认）
+  --token <token>         上报令牌：服务端设置后，客户端必须带同一个
+  --interval <秒>         上报间隔，默认 300 秒（最小 30 秒）
   --once                  扫描一次并把结果以 JSON 打到标准输出
   --install-autostart     写入 HKCU Run 键，登录时自动启动
   --remove-autostart      移除该自启项"

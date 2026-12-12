@@ -69,6 +69,8 @@ pub struct Breakdown {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SessionRecord {
     pub id: String,
+    /// 产生这条会话的设备名（单机模式为本地主机名；服务端聚合后区分设备）
+    pub device: String,
     pub source: String,
     pub title: String,
     pub directory: Option<String>,
@@ -97,6 +99,7 @@ impl SessionRecord {
     pub fn new(id: String, source: &str, locator: &str) -> Self {
         Self {
             id,
+            device: crate::device::local_name(),
             source: source.to_string(),
             title: String::new(),
             directory: None,
@@ -125,6 +128,10 @@ pub struct Health {
     pub ok: bool,
     pub version: u64,
     pub scanning: bool,
+    /// 当前角色："server" 或 "agent"
+    pub role: String,
+    /// 本机设备名
+    pub device: String,
     /// 扫描中时的粗粒度进度，空闲时为 null
     pub progress: Option<crate::scan::Progress>,
 }
@@ -134,6 +141,26 @@ pub struct Unchanged {
     pub unchanged: bool,
     pub version: u64,
     pub scanning: bool,
+}
+
+/// agent 上报给服务端的完整快照
+#[derive(Serialize, Deserialize, Clone)]
+pub struct AgentReport {
+    pub device: String,
+    pub reported_at: i64,
+    pub state: State,
+}
+
+/// 服务端记录每台设备的上报情况
+#[derive(Serialize, Deserialize, Clone)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub last_report: i64,
+    pub sessions: usize,
+    pub payload_bytes: u64,
+    pub store_bytes: u64,
+    pub workspace_bytes: u64,
+    pub tokens: u64,
 }
 
 #[derive(Serialize, Debug)]

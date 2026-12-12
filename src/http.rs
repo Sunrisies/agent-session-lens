@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::cache::Cache;
-use crate::model::{Health, State, Unchanged};
+use crate::model::{AgentReport, DeviceInfo, Health, State, Unchanged};
 use crate::{autostart, scan};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -16,6 +16,8 @@ const RESCAN_INTERVAL: Duration = Duration::from_secs(300);
 const MAX_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// agent 上报包含全部会话，约 1.5MB，单独放宽到 32MB
+const MAX_INGEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 pub struct App {
     pub state: Mutex<State>,
@@ -24,10 +26,16 @@ pub struct App {
     pub progress: Mutex<Option<crate::scan::Progress>>,
     pub cv: Condvar,
     pub scanning: AtomicBool,
+    /// agent 模式：本机只扫描并上报，不提供前端与聚合接口
+    pub agent_mode: bool,
+    /// 上报令牌（服务端校验 / agent 发送）
+    pub token: String,
+    /// 中心服务端收到的各设备快照
+    pub devices: Mutex<std::collections::BTreeMap<String, AgentReport>>,
 }
 
 impl App {
-    pub fn new(cache: Cache, initial: State) -> Arc<Self> {
+    pub fn with_mode(cache: Cache, initial: State, agent_mode: bool, token: String) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(initial),
             cache: Mutex::new(cache),
@@ -35,6 +43,9 @@ impl App {
             progress: Mutex::new(None),
             cv: Condvar::new(),
             scanning: AtomicBool::new(false),
+            agent_mode,
+            token,
+            devices: Mutex::new(std::collections::BTreeMap::new()),
         })
     }
 }
@@ -147,6 +158,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
 
     let mut content_length = 0usize;
     let mut origin: Option<String> = None;
+    let mut agent_token: Option<String> = None;
     let mut header_bytes = 0usize;
     loop {
         let mut header = String::new();
@@ -170,13 +182,18 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         let lowered = trimmed.to_ascii_lowercase();
         if let Some(value) = lowered.strip_prefix("content-length:") {
             content_length = value.trim().parse().unwrap_or(0);
-        } else if let Some(value) = trimmed.get(..7) {
-            if value.eq_ignore_ascii_case("origin:") {
-                origin = Some(trimmed[7..].trim().to_string());
-            }
+        } else if trimmed.get(..7).is_some_and(|v| v.eq_ignore_ascii_case("origin:")) {
+            origin = Some(trimmed[7..].trim().to_string());
+        } else if trimmed.get(..14).is_some_and(|v| v.eq_ignore_ascii_case("x-agent-token:")) {
+            agent_token = Some(trimmed[14..].trim().to_string());
         }
     }
-    if content_length > MAX_BODY_BYTES {
+    let body_limit = if target.starts_with("/api/ingest") {
+        MAX_INGEST_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    if content_length > body_limit {
         drain(&mut reader);
         send(&mut stream, "413 Payload Too Large", "text/plain; charset=utf-8", b"body too large");
         return;
@@ -205,27 +222,68 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
                 ok: true,
                 version: guard.version,
                 scanning: guard.scanning,
+                role: if app.agent_mode { "agent" } else { "server" }.to_string(),
+                device: crate::device::local_name(),
                 progress: lock(&app.progress).clone(),
             };
             send_json(&mut stream, 200, &health);
         }
         ("GET", "/api/state") => {
             let since = query_value(query, "since").and_then(|v| v.parse::<u64>().ok());
-            let guard = lock(&app.state);
-            if since.is_some_and(|since| since == guard.version) {
+            let merged = merge_state(app);
+            if since.is_some_and(|since| since == merged.version) {
                 send_json(
                     &mut stream,
                     200,
                     &Unchanged {
                         unchanged: true,
-                        version: guard.version,
-                        scanning: guard.scanning,
+                        version: merged.version,
+                        scanning: merged.scanning,
                     },
                 );
             } else {
-                send_json(&mut stream, 200, &*guard);
+                send_json(&mut stream, 200, &merged);
             }
         }
+        ("POST", "/api/ingest") => {
+            if app.agent_mode || app.token.is_empty() {
+                send(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"not found");
+                return;
+            }
+            if agent_token.as_deref() != Some(app.token.as_str()) {
+                send(&mut stream, "401 Unauthorized", "text/plain; charset=utf-8", b"invalid token");
+                return;
+            }
+            match serde_json::from_slice::<AgentReport>(&body) {
+                Ok(report) => {
+                    let device = report.device.clone();
+                    let version = report.state.version;
+                    lock(&app.devices).insert(device.clone(), report);
+                    send_json(&mut stream, 200, &serde_json::json!({ "ok": true, "device": device, "version": version }));
+                }
+                Err(err) => send_json(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({ "error": format!("上报格式错误：{err}") }),
+                ),
+            }
+        }
+        ("GET", "/api/devices") => {
+            let list: Vec<DeviceInfo> = lock(&app.devices)
+                .values()
+                .map(|report| DeviceInfo {
+                    name: report.device.clone(),
+                    last_report: report.reported_at,
+                    sessions: report.state.totals.sessions,
+                    payload_bytes: report.state.totals.payload_bytes,
+                    store_bytes: report.state.totals.store_bytes,
+                    workspace_bytes: report.state.totals.workspace_bytes,
+                    tokens: report.state.totals.tokens,
+                })
+                .collect();
+            send_json(&mut stream, 200, &list);
+        }
+
         ("POST", "/api/rescan") => {
             request_rescan(app);
             send_json(&mut stream, 200, &serde_json::json!({ "ok": true }));
@@ -286,7 +344,7 @@ fn origin_allowed(origin: Option<&str>) -> bool {
 }
 /// 提前拒绝请求时也要把 body 读掉，否则关闭连接会让 RST 盖掉刚写的响应。
 fn drain(reader: &mut impl std::io::Read) {
-    let _ = std::io::copy(&mut reader.take(MAX_BODY_BYTES as u64), &mut std::io::sink());
+    let _ = std::io::copy(&mut reader.take(MAX_INGEST_BODY_BYTES as u64), &mut std::io::sink());
 }
 
 fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -294,6 +352,78 @@ fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
         let (k, v) = pair.split_once('=')?;
         (k == key).then_some(v)
     })
+}
+
+/// 把服务端本机快照与各 agent 上报的快照合成一张表。
+/// 会话 id 加设备名前缀以避免不同设备撞车；每条会话的 device 字段标出来源。
+fn merge_state(app: &App) -> State {
+    let own = lock(&app.state).clone();
+    let devices = lock(&app.devices);
+    if devices.is_empty() {
+        return own;
+    }
+
+    let mut out = own.clone();
+    out.sessions.clear();
+    out.sources.clear();
+    out.totals = Default::default();
+
+    let local_device = crate::device::local_name();
+    push_snapshot(&mut out, &own, &local_device);
+
+    for (name, report) in devices.iter() {
+        push_snapshot(&mut out, &report.state, name);
+        if name == &local_device {
+            // 服务端本机既在 own 里也在上报里，去重由 session.id 唯一性保证
+        }
+    }
+
+    // 版本取最大上报时间，保证任一设备上报后前端都能拉到新数据
+    let newest = devices
+        .values()
+        .map(|r| r.state.version)
+        .max()
+        .unwrap_or(0);
+    out.version = out.version.max(newest);
+    out
+}
+
+fn push_snapshot(out: &mut State, snapshot: &State, device: &str) {
+    for mut session in snapshot.sessions.iter().cloned() {
+        session.device = device.to_string();
+        // 不同设备的会话 id 可能相同（尤其同一种 agent），加前缀避免 React key 冲突
+        if !session.id.starts_with(&format!("{device}:")) {
+            session.id = format!("{device}:{}", session.id);
+        }
+        out.sessions.push(session);
+    }
+    let mut by_source: std::collections::BTreeMap<String, crate::model::SourceSummary> =
+        std::collections::BTreeMap::new();
+    for source in &snapshot.sources {
+        by_source.entry(source.id.clone()).or_insert_with(|| {
+            let mut clone = source.clone();
+            clone.sessions = 0;
+            clone.payload_bytes = 0;
+            clone.workspace_bytes = 0;
+            clone.tokens = 0;
+            clone
+        });
+    }
+    for session in out.sessions.iter().filter(|s| s.device == device) {
+        if let Some(summary) = by_source.get_mut(&session.source) {
+            summary.sessions += 1;
+            summary.payload_bytes += session.payload_bytes;
+            summary.workspace_bytes += session.workspace_bytes;
+            summary.tokens += session.tokens.unwrap_or(0);
+        }
+    }
+    out.sources.extend(by_source.into_values());
+
+    out.totals.sessions += snapshot.totals.sessions;
+    out.totals.payload_bytes += snapshot.totals.payload_bytes;
+    out.totals.store_bytes += snapshot.totals.store_bytes;
+    out.totals.workspace_bytes += snapshot.totals.workspace_bytes;
+    out.totals.tokens += snapshot.totals.tokens;
 }
 
 fn lookup_asset(path: &str) -> Option<(&'static [u8], &'static str)> {

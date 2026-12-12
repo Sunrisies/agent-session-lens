@@ -130,12 +130,21 @@ export function SessionTable({
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<string[]>([]);
+  const [activeDevice, setActiveDevice] = useState<string | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({
     key: "payload_bytes",
     dir: "desc",
   });
   const [pageSize, setPageSize] = useState(100);
   const [page, setPage] = useState(1);
+
+  const deviceCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const session of sessions) {
+      map.set(session.device || "unknown", (map.get(session.device || "unknown") ?? 0) + 1);
+    }
+    return map;
+  }, [sessions]);
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -150,13 +159,15 @@ export function SessionTable({
     const selected = new Set(active);
     return sessions.filter((session) => {
       if (selected.size > 0 && !selected.has(session.source)) return false;
+      if (activeDevice && (session.device || "unknown") !== activeDevice) return false;
       if (!needle) return true;
       return (
         session.title.toLowerCase().includes(needle) ||
-        (session.directory ?? "").toLowerCase().includes(needle)
+        (session.directory ?? "").toLowerCase().includes(needle) ||
+        (session.device ?? "").toLowerCase().includes(needle)
       );
     });
-  }, [sessions, query, active]);
+  }, [sessions, query, active, activeDevice]);
 
   const sorted = useMemo(() => {
     const direction = sort.dir === "asc" ? 1 : -1;
@@ -183,7 +194,7 @@ export function SessionTable({
 
   useEffect(() => {
     setPage(1);
-  }, [query, activeKey, pageSize, sort.key, sort.dir]);
+  }, [query, activeKey, activeDevice, pageSize, sort.key, sort.dir]);
 
   const toggleSource = (id: string) => {
     setActive((current) =>
@@ -207,7 +218,7 @@ export function SessionTable({
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索标题或工作区路径"
+            placeholder="搜索标题 / 工作区路径 / 设备"
             aria-label="搜索会话"
             spellCheck={false}
             className="w-[268px] pr-7 pl-8 text-[12.5px]"
@@ -274,6 +285,31 @@ export function SessionTable({
               </button>
             );
           })}
+
+          {deviceCounts.size > 1 ? (
+            <div className="ml-1 flex flex-wrap items-center gap-1 border-l border-hair pl-2">
+              {Array.from(deviceCounts.entries())
+                .sort((a, b) => b[1] - a[1])
+                .map(([name, count]) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setActiveDevice((prev) => (prev === name ? null : name))}
+                    aria-pressed={activeDevice === name}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] transition-colors",
+                      activeDevice === name
+                        ? "bg-signal/15 font-medium text-signal"
+                        : "text-muted-foreground hover:bg-panel-2 hover:text-foreground",
+                    )}
+                    title={`只看设备 ${name}`}
+                  >
+                    {name}
+                    <span className="tnum text-subtle">{count}</span>
+                  </button>
+                ))}
+            </div>
+          ) : null}
         </div>
 
         <div className="ml-auto flex items-center gap-2.5 text-[11px] text-subtle">
@@ -294,6 +330,9 @@ export function SessionTable({
           <thead>
             <tr>
               <Th label="来源" sort={sort} onSort={toggleSort} className="w-[116px]" />
+              {deviceCounts.size > 1 ? (
+                <Th label="设备" sort={sort} onSort={toggleSort} className="w-[112px]" />
+              ) : null}
               <Th label="标题" sortKey="title" sort={sort} onSort={toggleSort} />
               <Th
                 label="工作区路径"
@@ -390,6 +429,17 @@ export function SessionTable({
                     <td className="h-[38px] px-2.5 shadow-[inset_0_-1px_0_var(--hair)]">
                       <SourceBadge id={session.source} />
                     </td>
+
+                    {deviceCounts.size > 1 ? (
+                      <td className="h-[38px] px-2.5 shadow-[inset_0_-1px_0_var(--hair)]">
+                        <span
+                          className="block truncate font-mono text-[11px] text-muted-foreground"
+                          title={session.device || "unknown"}
+                        >
+                          {session.device || "unknown"}
+                        </span>
+                      </td>
+                    ) : null}
 
                     <td className="h-[38px] px-2.5 shadow-[inset_0_-1px_0_var(--hair)]">
                       <div className="flex items-center gap-1.5 overflow-hidden">

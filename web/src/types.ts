@@ -35,8 +35,20 @@ export type SourceSummary = {
   note: string | null;
 };
 
+export type DeviceInfo = {
+  name: string;
+  last_report: number;
+  sessions: number;
+  payload_bytes: number;
+  store_bytes: number;
+  workspace_bytes: number;
+  tokens: number;
+};
+
 export type SessionRecord = {
   id: string;
+  /** 产生该会话的设备；单机模式下为本机名 */
+  device: string;
   source: string;
   title: string;
   directory: string | null;
@@ -70,6 +82,7 @@ export type LensState = {
   duration_ms: number;
   totals: Totals;
   sources: SourceSummary[];
+  devices: DeviceInfo[];
   sessions: SessionRecord[];
   warnings: string[];
 };

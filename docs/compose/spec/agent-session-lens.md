@@ -203,6 +203,18 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 扫描是串行的（10 个数据源 + 工作区体积，共 11 步），首次全量扫描可能持续一两分钟。后端在 `scan_all_with()` 里每完成一步就通过独立 Mutex 发布 `Progress { percent, stage }`，`GET /api/health` 返回它（空闲时为 null）。百分比是粗粒度的（9% / 18% / … / 90% / 100%），不追求精确；工作区体积这一步内部再细分两级，避免长时间停在同一个数字上。
 
 前端 `useLensState` 在扫描期间额外轮询 `/api/health` 取进度（因为主状态接口的 `?since=` 在数据版本未变时会短路，拿不到进度），顶栏显示「百分比 + 当前阶段 + 进度条」。扫描期间表格保留旧数据不清空。
+
+### S2.12 中心服务端与采集客户端
+
+同一二进制两种角色。`--serve`（默认）是中心服务端：扫描本机 + 接收各终端上报 + 合并展示；`--agent <url> --token <token> [--interval 秒]` 是采集客户端：复用全部扫描逻辑，扫完把完整 `State` 以 `AgentReport { device, reported_at, state }` POST 到 `/api/ingest`。
+
+- 认证：服务端 `--token` 设置后，POST 上报必须带 `X-Agent-Token` 头，缺失或错误返回 401；未设 token 的旧单机模式不受影响。GET 接口保持无鉴权（本地只读）
+- 上报体上限单独设为 32 MB（2933 会话约 1.5 MB），其它 POST 仍是 1 MB
+- 设备名取主机名（`/etc/hostname` / `COMPUTERNAME`），可用 `ASL_DEVICE` 覆盖
+- `App.devices: BTreeMap<device, AgentReport>` 存放各设备最新快照；`GET /api/devices` 返回设备摘要（会话数/体积/token/最后上报时间）
+- `merge_state()` 把本机快照与各设备快照合成：`SessionRecord.device` 标出来源设备，会话 id 加 `device:` 前缀避免跨设备撞 key；`sources` 按来源累加，`totals` 为所有设备之和
+- 前端：会话表新增「设备」列与设备筛选 chips（设备数 > 1 时出现），搜索也匹配设备名；单行数据不变
+
 ## [S3] Out of Scope
 
 - Cursor、Qoder、Trae、Copilot 的会话（格式需逐个逆向，本版只留适配器接口）。
@@ -252,3 +264,6 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 这也是“CI 全绿”不等于“产物可用”的实例：那一轮 workflow 八个 job 全绿、Release 也建好了，但其中一个包的 glibc 要求是老发行版跑不起来的。
 - 用户问「dsh 好像没有计算进去」——确实漏了：DeepSeek 的 dsh agent 把会话存在 `~/.dsh/sessions/**/session.v4.jsonl.zstd`，87 个会话约 20 亿 token（`assistant/message.data.usage.totalTokens`）。zstd 压缩、消息类型命名（user/message、assistant/message）都与其它源不同，独立核对逐文件一致。源变成 10 个。
 - 同时用户要求扫描时有粗进度：加了 11 步的 `Progress` 并通过 `/api/health` 暴露。实测进度从 9% 一路走到 100%，工作区那步（最耗时、约 50~90 秒）内部再分两级；浏览器上确认百分比、阶段名、条宽同步更新，且扫描期间旧数据没有被清空。
+
+- 用户要求「终端设备统计数据并透传到服务端展示，服务端也支持自己统计」。选型时确认：同一二进制加 `--agent` 模式、合并一张表加设备列筛选、Token + 定时 POST。这三点让服务端与客户端共用全部扫描逻辑，避免代码重复。
+- 端到端测试里修了三个真 bug：agent 用 `read_to_string` 等 EOF 导致 10054（改为按 Content-Length 读）；上报 JSON 1.5MB 被 1MB body 上限挡住（ingest 单独放宽到 32MB）；单机设备名是 unknown（改为主机名）。实测两个 agent + 服务端本机共 8799 会话聚合正确，浏览器设备列与筛选均工作。
