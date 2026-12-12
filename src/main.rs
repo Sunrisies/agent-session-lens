@@ -26,6 +26,7 @@ fn main() {
     let mut agent_interval = 300u64;
     let mut web_user = String::new();
     let mut web_pass = String::new();
+    let mut bind_addr = "127.0.0.1".to_string();
 
     let mut index = 0;
     while index < args.len() {
@@ -56,6 +57,10 @@ fn main() {
             "--token" => {
                 index += 1;
                 agent_token = args.get(index).cloned().unwrap_or_default();
+            }
+            "--bind" => {
+                index += 1;
+                bind_addr = args.get(index).cloned().unwrap_or_else(|| "127.0.0.1".to_string());
             }
             "--web-user" => {
                 index += 1;
@@ -128,7 +133,7 @@ fn main() {
             };
             if web_user.is_empty() { web_user = std::env::var("ASL_WEB_USER").unwrap_or_default(); }
             if web_pass.is_empty() { web_pass = std::env::var("ASL_WEB_PASS").unwrap_or_default(); }
-            run_server_with_auth(port, open, delayed, token, web_user, web_pass);
+            run_server_with_auth_bind(&bind_addr, port, open, delayed, token, web_user, web_pass);
         }
     }
 }
@@ -141,7 +146,7 @@ fn run_once() {
     println!("{json}");
 }
 
-fn run_server_with_auth(port: u16, open: bool, delayed: bool, token: String, web_user: String, web_pass: String) {
+fn run_server_with_auth_bind(bind: &str, port: u16, open: bool, delayed: bool, token: String, web_user: String, web_pass: String) {
     if delayed {
         // 开机自启时晚一点再启动，避开登录瞬间的磁盘争抢
         std::thread::sleep(std::time::Duration::from_secs(15));
@@ -151,7 +156,7 @@ fn run_server_with_auth(port: u16, open: bool, delayed: bool, token: String, web
     let known = initial.sessions.len();
     let app = http::App::with_auth(std::mem::take(&mut cached), initial, false, token, web_user, web_pass);
 
-    let (listener, actual_port) = match http::bind(port) {
+    let (listener, actual_port) = match http::bind_to(bind, port) {
         Ok(bound) => bound,
         Err(err) => {
             log(&format!("无法监听端口：{err}"));
@@ -207,6 +212,7 @@ fn print_help() {
   --server                显式作为中心服务端运行（默认）
   --token <token>         上报令牌：服务端设置后，客户端必须带同一个
   --interval <秒>         上报间隔，默认 300 秒（最小 30 秒）
+  --bind <ip>             监听地址，默认 127.0.0.1；容器场景可用 0.0.0.0
   --web-user / --web-pass 网页端 Basic 登录账号密码（也可用 ASL_WEB_USER / ASL_WEB_PASS）
   --once                  扫描一次并把结果以 JSON 打到标准输出
   --install-autostart     写入 HKCU Run 键，登录时自动启动

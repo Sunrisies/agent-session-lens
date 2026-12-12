@@ -62,15 +62,15 @@ impl App {
     }
 }
 
-pub fn bind(preferred: u16) -> std::io::Result<(TcpListener, u16)> {
+pub fn bind_to(address: &str, preferred: u16) -> std::io::Result<(TcpListener, u16)> {
     for candidate in preferred..preferred.saturating_add(10) {
-        if let Ok(listener) = TcpListener::bind(("127.0.0.1", candidate)) {
+        if let Ok(listener) = TcpListener::bind((address, candidate)) {
             return Ok((listener, candidate));
         }
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AddrInUse,
-        format!("端口 {preferred} 起的 10 个端口都被占用"),
+        format!("{address} 上端口 {preferred} 起的 10 个端口都被占用"),
     ))
 }
 
