@@ -24,6 +24,8 @@ fn main() {
     let mut agent_endpoint = String::new();
     let mut agent_token = String::new();
     let mut agent_interval = 300u64;
+    let mut web_user = String::new();
+    let mut web_pass = String::new();
 
     let mut index = 0;
     while index < args.len() {
@@ -54,6 +56,14 @@ fn main() {
             "--token" => {
                 index += 1;
                 agent_token = args.get(index).cloned().unwrap_or_default();
+            }
+            "--web-user" => {
+                index += 1;
+                web_user = args.get(index).cloned().unwrap_or_default();
+            }
+            "--web-pass" => {
+                index += 1;
+                web_pass = args.get(index).cloned().unwrap_or_default();
             }
             "--interval" => {
                 index += 1;
@@ -116,7 +126,9 @@ fn main() {
             } else {
                 agent_token
             };
-            run_server_with_token(port, open, delayed, token);
+            if web_user.is_empty() { web_user = std::env::var("ASL_WEB_USER").unwrap_or_default(); }
+            if web_pass.is_empty() { web_pass = std::env::var("ASL_WEB_PASS").unwrap_or_default(); }
+            run_server_with_auth(port, open, delayed, token, web_user, web_pass);
         }
     }
 }
@@ -129,7 +141,7 @@ fn run_once() {
     println!("{json}");
 }
 
-fn run_server_with_token(port: u16, open: bool, delayed: bool, token: String) {
+fn run_server_with_auth(port: u16, open: bool, delayed: bool, token: String, web_user: String, web_pass: String) {
     if delayed {
         // 开机自启时晚一点再启动，避开登录瞬间的磁盘争抢
         std::thread::sleep(std::time::Duration::from_secs(15));
@@ -137,7 +149,7 @@ fn run_server_with_token(port: u16, open: bool, delayed: bool, token: String) {
     let mut cached = cache::Cache::load();
     let initial = scan::state_from_cache(&cached);
     let known = initial.sessions.len();
-    let app = http::App::with_mode(std::mem::take(&mut cached), initial, false, token);
+    let app = http::App::with_auth(std::mem::take(&mut cached), initial, false, token, web_user, web_pass);
 
     let (listener, actual_port) = match http::bind(port) {
         Ok(bound) => bound,
@@ -195,6 +207,7 @@ fn print_help() {
   --server                显式作为中心服务端运行（默认）
   --token <token>         上报令牌：服务端设置后，客户端必须带同一个
   --interval <秒>         上报间隔，默认 300 秒（最小 30 秒）
+  --web-user / --web-pass 网页端 Basic 登录账号密码（也可用 ASL_WEB_USER / ASL_WEB_PASS）
   --once                  扫描一次并把结果以 JSON 打到标准输出
   --install-autostart     写入 HKCU Run 键，登录时自动启动
   --remove-autostart      移除该自启项"

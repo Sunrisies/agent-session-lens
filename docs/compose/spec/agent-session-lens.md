@@ -272,3 +272,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 
 - 在用户真实环境完成跨设备部署：Windows 本机作中心服务端（`7878`），树莓派（aarch64 / Debian 13）用 musl 静态包以 agent 模式跑 systemd 服务，经 SSH 反向隧道（`8388`）上报。最终服务端聚合 3058 会话 / 99.4 亿 token，其中 `pi-sunrise` 124 个真实会话（如 `/home/hover/mavlink` 的 Pi 会话），浏览器设备列与筛选均正确。
 - 这条链路连续抓出四个只在真实环境暴露的 bug：agent 冷启动空缓存上报 0 会话、systemd 没有 HOME 导致找不到 `~/.pi`、读 HTTP 响应等 EOF 触发 10054、上报体 1.5MB 被 1MB 上限拒绝。每个都是先看到异常现象再定位，而不是靠静态审查。
+- 公网部署要求提供网页登录：给 Rust 服务加 `--web-user / --web-pass`（或 `ASL_WEB_USER / ASL_WEB_PASS`），Basic Auth 只保护网页与读接口，agent 上报仍走 `X-Agent-Token`。实现中发现 header 名 "Authorization:" 是 14 字节，解析时误用 13 导致永远匹配不上，加单测后定位并修正。

@@ -1,0 +1,2 @@
+AUTH DEBUG user="admin" pass="secret" header=None
+AUTH DEBUG user="admin" pass="secret" header=None

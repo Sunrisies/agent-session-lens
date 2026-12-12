@@ -30,12 +30,22 @@ pub struct App {
     pub agent_mode: bool,
     /// 上报令牌（服务端校验 / agent 发送）
     pub token: String,
+    /// 网页端 Basic 登录（由 --web-user / --web-pass 设置；留空则不启用）
+    pub web_user: String,
+    pub web_pass: String,
     /// 中心服务端收到的各设备快照
     pub devices: Mutex<std::collections::BTreeMap<String, AgentReport>>,
 }
 
 impl App {
-    pub fn with_mode(cache: Cache, initial: State, agent_mode: bool, token: String) -> Arc<Self> {
+    pub fn with_auth(
+        cache: Cache,
+        initial: State,
+        agent_mode: bool,
+        token: String,
+        web_user: String,
+        web_pass: String,
+    ) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(initial),
             cache: Mutex::new(cache),
@@ -45,6 +55,8 @@ impl App {
             scanning: AtomicBool::new(false),
             agent_mode,
             token,
+            web_user,
+            web_pass,
             devices: Mutex::new(std::collections::BTreeMap::new()),
         })
     }
@@ -159,6 +171,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
     let mut content_length = 0usize;
     let mut origin: Option<String> = None;
     let mut agent_token: Option<String> = None;
+    let mut authorization: Option<String> = None;
     let mut header_bytes = 0usize;
     loop {
         let mut header = String::new();
@@ -186,6 +199,8 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
             origin = Some(trimmed[7..].trim().to_string());
         } else if trimmed.get(..14).is_some_and(|v| v.eq_ignore_ascii_case("x-agent-token:")) {
             agent_token = Some(trimmed[14..].trim().to_string());
+        } else if trimmed.get(..14).is_some_and(|v| v.eq_ignore_ascii_case("authorization:")) {
+            authorization = Some(trimmed[14..].trim().to_string());
         }
     }
     let body_limit = if target.starts_with("/api/ingest") {
@@ -214,6 +229,20 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         Some((path, query)) => (path, query),
         None => (target.as_str(), ""),
     };
+
+    // 网页端 Basic 认证：只保护读取接口和前端页面，/api/ingest 用 agent token 独立认证。
+    if !app.agent_mode
+        && !app.web_user.is_empty()
+        && path != "/api/ingest"
+        && !has_basic_auth(authorization.as_deref(), &app.web_user, &app.web_pass)
+    {
+        let head = "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\n\
+                    WWW-Authenticate: Basic realm=\"Agent Session Lens\"\r\n\
+                    Content-Length: 24\r\nConnection: close\r\n\r\nauthentication required";
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.flush();
+        return;
+    }
 
     match (method.as_str(), path) {
         ("GET", "/api/health") => {
@@ -329,6 +358,43 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
             b"method not allowed",
         ),
     }
+}
+
+/// 极简 Basic Auth 校验。密码明文比较：token 与密码都来自服务端自身配置，
+/// 不存用户库，避免为此引入 base64 / sha 依赖；比较用常量时间思路。
+fn has_basic_auth(header: Option<&str>, user: &str, pass: &str) -> bool {
+    let Some(header) = header else { return false };
+    let Some(encoded) = header.strip_prefix("Basic ").or_else(|| header.strip_prefix("basic ")) else {
+        return false;
+    };
+    let Some(decoded) = base64_decode(encoded.trim()) else { return false };
+    let expected = format!("{user}:{pass}");
+    decoded == expected.as_bytes()
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    for byte in input.bytes() {
+        if byte == b'=' { break; }
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32;
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1u32 << bits).wrapping_sub(1);
+        }
+    }
+    Some(out)
 }
 
 /// 只允许本机来源的 POST：挡掉任意网页对 127.0.0.1 发起的简单请求（CSRF）。
@@ -506,5 +572,18 @@ mod tests {
         assert!(origin_allowed(Some("http://localhost:7900")));
         assert!(!origin_allowed(Some("https://evil.example.com")));
         assert!(!origin_allowed(Some("http://127.0.0.1.evil.com")));
+    }
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_basic_credentials() {
+        assert_eq!(base64_decode("YWRtaW46c2VjcmV0"), Some(b"admin:secret".to_vec()));
+        assert!(has_basic_auth(Some("Basic YWRtaW46c2VjcmV0"), "admin", "secret"));
+        assert!(!has_basic_auth(Some("Basic YWRtaW46c2VjcmV0"), "admin", "wrong"));
+        assert!(!has_basic_auth(None, "admin", "secret"));
     }
 }

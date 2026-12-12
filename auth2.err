@@ -1,0 +1,5 @@
+HDR RAW: "Host: 127.0.0.1:7993"
+HDR RAW: "User-Agent: curl/8.23.0"
+HDR RAW: "Accept: */*"
+HDR RAW: "Authorization: Basic YWRtaW46c2VjcmV0"
+AUTH DEBUG user="admin" pass="secret" header=None
