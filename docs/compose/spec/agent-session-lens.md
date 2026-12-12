@@ -268,3 +268,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 用户要求「终端设备统计数据并透传到服务端展示，服务端也支持自己统计」。选型时确认：同一二进制加 `--agent` 模式、合并一张表加设备列筛选、Token + 定时 POST。这三点让服务端与客户端共用全部扫描逻辑，避免代码重复。
 - 端到端测试里修了三个真 bug：agent 用 `read_to_string` 等 EOF 导致 10054（改为按 Content-Length 读）；上报 JSON 1.5MB 被 1MB body 上限挡住（ingest 单独放宽到 32MB）；单机设备名是 unknown（改为主机名）。实测两个 agent + 服务端本机共 8799 会话聚合正确，浏览器设备列与筛选均工作。
 - 树莓派真机验证 agent 模式又抓到一个 bug：agent 启动时若缓存为空会直接上报 0 会话的快照，而不是先扫描。已改为首次空缓存强制全量扫描再上报，实测从 0 变成 2934 个会话。
+- 又一个只在 systemd 下暴露的 bug：systemd unit 里没有 HOME 环境变量，home() 回退到当前目录（/），于是找不到 ~/.pi，上报 0 会话。改为 Unix 上从 /etc/passwd 按 USER 查真实 home。

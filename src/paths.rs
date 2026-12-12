@@ -2,10 +2,26 @@ use std::env;
 use std::path::PathBuf;
 
 pub fn home() -> PathBuf {
-    env::var_os("USERPROFILE")
-        .or_else(|| env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+    if let Some(value) = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")) {
+        return PathBuf::from(value);
+    }
+    // systemd 服务里常常没有 HOME 环境变量（实测树莓派就是这样），
+    // 回退到当前工作目录会去找 /./.pi，导致扫描结果全是 0。
+    // Unix 上从 /etc/passwd 按 uid 查真实 home。
+    #[cfg(unix)]
+    {
+        if let Ok(name) = env::var("USER") {
+            if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
+                for line in passwd.lines() {
+                    let fields: Vec<&str> = line.split(':').collect();
+                    if fields.len() > 5 && fields[0] == name {
+                        return PathBuf::from(fields[5]);
+                    }
+                }
+            }
+        }
+    }
+    PathBuf::from(".")
 }
 
 pub fn local_share() -> PathBuf {
