@@ -63,6 +63,7 @@ release 构建启用 `windows_subsystem = "windows"`，开机自启时不闪控�
 | `kilo` | `~/.local/share/kilo/kilo.db` | SQLite（同 schema） |
 | `codex` | `~/.codex/sessions/<YYYY>/<MM>/<DD>/rollout-*.jsonl[.zst]` | JSONL |
 | `gemini` | `~/.gemini/tmp/<project>/chats/session-*.jsonl` | JSONL（`$set` 增量补丁格式） |
+| `dsh`（DeepSeek） | `~/.dsh/sessions/<slug>/session-<uuid>/session.v4.jsonl.zstd` | zstd JSONL |
 | `pi` | `~/.pi/agent/sessions/<slug>/<时间>_<uuid>.jsonl` | JSONL |
 | `qoder` | `~/.qoder/projects/<slug>/<uuid>.jsonl` | JSONL |
 | `cline` | `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\tasks\<epoch_ms>\`（3 个 JSON 文件） | JSON 目录 |
@@ -196,6 +197,12 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 
 `.github/workflows/release.yml` 在 tag（`v*`）或手动触发时构建 6 个目标：`linux-x64`、`linux-arm64`（树莓派 64 位）、`linux-armv7`（树莓派 32 位）、`macos-arm64`、`macos-x64`、`windows-x64`，并上传 tar.gz / zip；打 tag 时自动创建 Release。arm 目标用 `cross` 交叉编译，Intel Mac 在 arm64 runner 上交叉编译（不依赖已下线的 macos-13）。CI 里前端单独构建并用 `ASL_SKIP_WEB_BUILD=1` 阻止 `build.rs` 重复调用 npm——cross 的容器里没有 node。
 
+
+### S2.11 扫描进度
+
+扫描是串行的（10 个数据源 + 工作区体积，共 11 步），首次全量扫描可能持续一两分钟。后端在 `scan_all_with()` 里每完成一步就通过独立 Mutex 发布 `Progress { percent, stage }`，`GET /api/health` 返回它（空闲时为 null）。百分比是粗粒度的（9% / 18% / … / 90% / 100%），不追求精确；工作区体积这一步内部再细分两级，避免长时间停在同一个数字上。
+
+前端 `useLensState` 在扫描期间额外轮询 `/api/health` 取进度（因为主状态接口的 `?since=` 在数据版本未变时会短路，拿不到进度），顶栏显示「百分比 + 当前阶段 + 进度条」。扫描期间表格保留旧数据不清空。
 ## [S3] Out of Scope
 
 - Cursor、Qoder、Trae、Copilot 的会话（格式需逐个逆向，本版只留适配器接口）。
@@ -243,3 +250,5 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 另一个 CI 细节：产物名带版本号（`agent-session-lens-v0.1.0-macos-arm64.tar.gz`），但上传步骤的 glob 写成了 `agent-session-lens-macos-*.tar.gz`，构建成功却“没有产物可上传”。上传路径一定要按最终文件名写。
 - 发布后逐个验证产物又发现一个跨平台陷阱：`actions-rust-cross` 在「目标架构=宿主架构」时会**跳过容器**直接调 cargo，于是 linux-x64 用了 runner 自带的 glibc 2.35，产物要求 `GLIBC_2.34`（Ubuntu 20.04 / Debian 11 直接起不来），而同一套流程编的 arm64/armv7 只要 2.18。加 `force-use-cross: true` 后三种架构统一到 2.18。教训：交叉编译工具链的“自动优化”会静默改变产物的兼容下限，必须拿 `objdump -T | grep GLIBC` 验一遍。
 - 这也是“CI 全绿”不等于“产物可用”的实例：那一轮 workflow 八个 job 全绿、Release 也建好了，但其中一个包的 glibc 要求是老发行版跑不起来的。
+- 用户问「dsh 好像没有计算进去」——确实漏了：DeepSeek 的 dsh agent 把会话存在 `~/.dsh/sessions/**/session.v4.jsonl.zstd`，87 个会话约 20 亿 token（`assistant/message.data.usage.totalTokens`）。zstd 压缩、消息类型命名（user/message、assistant/message）都与其它源不同，独立核对逐文件一致。源变成 10 个。
+- 同时用户要求扫描时有粗进度：加了 11 步的 `Progress` 并通过 `/api/health` 暴露。实测进度从 9% 一路走到 100%，工作区那步（最耗时、约 50~90 秒）内部再分两级；浏览器上确认百分比、阶段名、条宽同步更新，且扫描期间旧数据没有被清空。

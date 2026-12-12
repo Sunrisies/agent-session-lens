@@ -41,6 +41,10 @@ pub fn claude_root() -> PathBuf {
     home().join(".claude").join("projects")
 }
 
+pub fn dsh_root() -> PathBuf {
+    home().join(".dsh").join("sessions")
+}
+
 pub fn pi_root() -> PathBuf {
     home().join(".pi").join("agent").join("sessions")
 }

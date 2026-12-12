@@ -21,6 +21,7 @@ pub struct App {
     pub state: Mutex<State>,
     pub cache: Mutex<Cache>,
     pub wake: Mutex<bool>,
+    pub progress: Mutex<Option<crate::scan::Progress>>,
     pub cv: Condvar,
     pub scanning: AtomicBool,
 }
@@ -31,6 +32,7 @@ impl App {
             state: Mutex::new(initial),
             cache: Mutex::new(cache),
             wake: Mutex::new(false),
+            progress: Mutex::new(None),
             cv: Condvar::new(),
             scanning: AtomicBool::new(false),
         })
@@ -100,7 +102,7 @@ fn run_scan(app: &App) {
     // 扫描线程只有这一个，一次 panic 就会让它永久停摆，所以在这里兜住。
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut cache = lock(&app.cache);
-        let state = scan::scan_all(&mut cache);
+        let state = scan::scan_all_with(&mut cache, &app.progress);
         cache.save();
         state
     }));
@@ -115,6 +117,7 @@ fn run_scan(app: &App) {
                 .push("扫描线程异常退出，已保留上一次的结果".to_string());
         }
     }
+    *lock(&app.progress) = None;
     app.scanning.store(false, Ordering::SeqCst);
 }
 
@@ -202,6 +205,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
                 ok: true,
                 version: guard.version,
                 scanning: guard.scanning,
+                progress: lock(&app.progress).clone(),
             };
             send_json(&mut stream, 200, &health);
         }

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   describeError,
+  fetchHealth,
   fetchState,
   isMockMode,
   triggerRescan,
 } from "@/lib/api";
-import type { LensState } from "@/types";
+import type { LensState, ScanProgress } from "@/types";
 
 const POLL_ACTIVE_MS = 1200;
 const POLL_IDLE_MS = 2500;
@@ -16,6 +17,7 @@ export type LensStore = {
   booting: boolean;
   refreshing: boolean;
   mock: boolean;
+  progress: ScanProgress | null;
   retry: () => void;
   rescan: () => void;
 };
@@ -30,6 +32,7 @@ export function useLensState(): LensStore {
   const [booting, setBooting] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [mock, setMock] = useState(false);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [epoch, setEpoch] = useState(0);
 
   const versionRef = useRef<number | null>(null);
@@ -58,6 +61,17 @@ export function useLensState(): LensStore {
         } else {
           versionRef.current = payload.version;
           setState(payload);
+        }
+        // 扫描进度走独立的 /api/health：它不会因为数据版本没变就被 since 短路掉
+        if (scanningRef.current) {
+          try {
+            const health = await fetchHealth();
+            if (!cancelled) setProgress(health.progress);
+          } catch {
+            // 进度是辅助信息，拿不到就保留上一次的值，不打断主轮询
+          }
+        } else if (!cancelled) {
+          setProgress(null);
         }
         setMock(isMockMode());
         setError(null);
@@ -100,5 +114,5 @@ export function useLensState(): LensStore {
     });
   }, []);
 
-  return { state, error, booting, refreshing, mock, retry, rescan };
+  return { state, error, booting, refreshing, mock, progress, retry, rescan };
 }

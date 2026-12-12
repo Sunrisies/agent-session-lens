@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { formatAgo, formatClock, formatDuration, formatInt, formatTimestamp } from "@/lib/format";
 import type { Theme } from "@/hooks/use-theme";
-import type { LensState } from "@/types";
+import type { LensState, ScanProgress } from "@/types";
 
 function HeaderStat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -19,6 +19,7 @@ export function TopBar({
   state,
   scanning,
   refreshing,
+  progress,
   mock,
   theme,
   onRefresh,
@@ -28,6 +29,7 @@ export function TopBar({
   state: LensState | null;
   scanning: boolean;
   refreshing: boolean;
+  progress: ScanProgress | null;
   mock: boolean;
   theme: Theme;
   onRefresh: () => void;
@@ -67,9 +69,21 @@ export function TopBar({
 
         <div className="ml-auto flex items-center">
           {scanning ? (
-            <span className="mr-3 hidden items-center gap-1.5 rounded-full bg-signal/12 px-2.5 py-1 text-[11px] font-medium text-signal sm:flex">
-              <span className="size-1.5 rounded-full bg-signal pulse-dot" />
-              正在扫描…
+            <span
+              className="mr-3 flex items-center gap-2 rounded-full bg-signal/12 px-2.5 py-1 text-[11px] font-medium text-signal"
+              title={progress?.stage ?? "正在扫描"}
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-signal pulse-dot" />
+              <span className="tnum shrink-0">{progress?.percent ?? 0}%</span>
+              <span className="hidden max-w-[240px] truncate lg:inline">
+                {progress?.stage ?? "正在扫描…"}
+              </span>
+              <span className="relative h-1 w-16 overflow-hidden rounded-full bg-signal/20 sm:block">
+                <span
+                  className="absolute inset-y-0 left-0 rounded-full bg-signal transition-[width] duration-700 ease-out"
+                  style={{ width: `${progress?.percent ?? 0}%` }}
+                />
+              </span>
             </span>
           ) : null}
 

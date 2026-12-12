@@ -125,6 +125,8 @@ pub struct Health {
     pub ok: bool,
     pub version: u64,
     pub scanning: bool,
+    /// 扫描中时的粗粒度进度，空闲时为 null
+    pub progress: Option<crate::scan::Progress>,
 }
 
 #[derive(Serialize)]

@@ -82,6 +82,12 @@ export type UnchangedState = {
 
 export type StateResponse = LensState | UnchangedState;
 
+/** 粗粒度扫描进度：百分比 + 当前阶段名，不追求精确 */
+export type ScanProgress = {
+  percent: number;
+  stage: string;
+};
+
 export type AutostartState = {
   enabled: boolean;
   task: string;

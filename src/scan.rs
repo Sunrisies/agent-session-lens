@@ -16,11 +16,33 @@ const WORKSPACE_RETRY_MS: i64 = 30 * 60 * 1000;
 const MAX_FILES_PER_WORKSPACE: u64 = 1_500_000;
 const MAX_DEPTH: u8 = 40;
 
+/// 粗粒度扫描进度：只需让用户知道当前扫到哪一步，不追求精确百分比。
+#[derive(Clone, serde::Serialize)]
+pub struct Progress {
+    pub percent: u8,
+    pub stage: String,
+}
+
+const TOTAL_STAGES: usize = 11; // 10 个数据源 + 工作区体积
+
+pub fn publish_progress(published: &Mutex<Option<Progress>>, index: usize, stage: impl Into<String>) {
+    let percent = (index * 100 / TOTAL_STAGES).min(100) as u8;
+    *published.lock().unwrap_or_else(|e| e.into_inner()) = Some(Progress {
+        percent,
+        stage: stage.into(),
+    });
+}
+
 pub fn scan_all(cache: &mut Cache) -> State {
+    scan_all_with(cache, &Mutex::new(None))
+}
+
+pub fn scan_all_with(cache: &mut Cache, progress: &Mutex<Option<Progress>>) -> State {
     let started = Instant::now();
     let mut scans: Vec<SourceScan> = Vec::new();
 
     for (id, label, db) in paths::sqlite_sources() {
+    publish_progress(progress, scans.len() + 1, format!("扫描 {label}"));
         let fingerprint = sqlite_fingerprint(&db);
         scans.push(cached_or_scan(cache, id, &fingerprint, || {
             adapters::opencode::scan(id, label, &db)
@@ -28,6 +50,7 @@ pub fn scan_all(cache: &mut Cache) -> State {
     }
 
     let codex_root = paths::codex_root();
+    publish_progress(progress, scans.len() + 1, "扫描 Codex rollout");
     scans.push(cached_or_scan(
         cache,
         "codex",
@@ -36,6 +59,7 @@ pub fn scan_all(cache: &mut Cache) -> State {
     ));
 
     let gemini_root = paths::gemini_root();
+    publish_progress(progress, scans.len() + 1, "扫描 Gemini CLI");
     scans.push(cached_or_scan(
         cache,
         "gemini",
@@ -43,7 +67,17 @@ pub fn scan_all(cache: &mut Cache) -> State {
         || adapters::gemini::scan(&gemini_root),
     ));
 
+    let dsh_root = paths::dsh_root();
+    publish_progress(progress, scans.len() + 1, "扫描 DeepSeek dsh");
+    scans.push(cached_or_scan(
+        cache,
+        "dsh",
+        &dir_fingerprint(&dsh_root),
+        || adapters::dsh::scan(&dsh_root),
+    ));
+
     let pi_root = paths::pi_root();
+    publish_progress(progress, scans.len() + 1, "扫描 Pi");
     scans.push(cached_or_scan(
         cache,
         "pi",
@@ -52,6 +86,7 @@ pub fn scan_all(cache: &mut Cache) -> State {
     ));
 
     let qoder_root = paths::qoder_root();
+    publish_progress(progress, scans.len() + 1, "扫描 Qoder");
     scans.push(cached_or_scan(
         cache,
         "qoder",
@@ -60,6 +95,7 @@ pub fn scan_all(cache: &mut Cache) -> State {
     ));
 
     let cline_root = paths::cline_root();
+    publish_progress(progress, scans.len() + 1, "扫描 Cline");
     scans.push(cached_or_scan(
         cache,
         "cline",
@@ -68,6 +104,7 @@ pub fn scan_all(cache: &mut Cache) -> State {
     ));
 
     let claude_root = paths::claude_root();
+    publish_progress(progress, scans.len() + 1, "扫描 Claude Code");
     scans.push(cached_or_scan(
         cache,
         "claude",
@@ -80,8 +117,10 @@ pub fn scan_all(cache: &mut Cache) -> State {
         sessions.append(&mut scan.sessions);
     }
 
-    let workspace_total = apply_workspaces(&mut sessions, cache);
+    publish_progress(progress, 9, "开始统计工作区体积");
+    let workspace_total = apply_workspaces(&mut sessions, cache, progress);
 
+    publish_progress(progress, TOTAL_STAGES, "整理结果");
     let mut sources = Vec::with_capacity(scans.len());
     for scan in scans {
         let mut summary = scan.summary;
@@ -265,7 +304,7 @@ fn is_dangerous(key: &str) -> bool {
     }
 }
 
-fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
+fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache, progress: &Mutex<Option<Progress>>) -> u64 {
     let now = now_ms();
     let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
     for idx in 0..sessions.len() {
@@ -319,6 +358,7 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
         pending.push((key.clone(), PathBuf::from(directory)));
     }
 
+    publish_progress(progress, 10, "统计工作区体积：准备目录列表");
     let measured: Mutex<Vec<(String, Option<u64>)>> = Mutex::new(Vec::new());
     if !pending.is_empty() {
         let queue = Mutex::new(pending.into_iter());
@@ -343,6 +383,7 @@ fn apply_workspaces(sessions: &mut [SessionRecord], cache: &mut Cache) -> u64 {
         });
     }
 
+    publish_progress(progress, 11, "统计工作区体积：汇总中");
     for (key, bytes) in measured.into_inner().unwrap() {
         let (value, state) = match bytes {
             Some(bytes) => (bytes, "measured".to_string()),
@@ -459,7 +500,7 @@ mod tests {
             make_session("newer", &dir, 2_000),
             make_session("older", &dir, 1_000),
         ];
-        let total = apply_workspaces(&mut sessions, &mut cache);
+        let total = apply_workspaces(&mut sessions, &mut cache, &Mutex::new(None));
 
         assert_eq!(total, 1024);
         assert_eq!(sessions[0].workspace_state, "measured");
@@ -493,7 +534,7 @@ mod tests {
         );
 
         let mut sessions = vec![make_session("s1", &dir, 0)];
-        let total = apply_workspaces(&mut sessions, &mut cache);
+        let total = apply_workspaces(&mut sessions, &mut cache, &Mutex::new(None));
 
         assert_eq!(total, 2048, "过期的 denied 应该被重新测量");
         assert_eq!(sessions[0].workspace_state, "measured");
@@ -519,7 +560,7 @@ mod tests {
         );
 
         let mut sessions = vec![make_session("s1", &dir, 0)];
-        let total = apply_workspaces(&mut sessions, &mut cache);
+        let total = apply_workspaces(&mut sessions, &mut cache, &Mutex::new(None));
 
         assert_eq!(total, 0, "刚失败过的目录不必每轮都重扫");
         assert_eq!(sessions[0].workspace_state, "denied");

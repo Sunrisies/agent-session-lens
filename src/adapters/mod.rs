@@ -2,6 +2,7 @@ use crate::model::{SessionRecord, SourceSummary};
 
 pub mod claude;
 pub mod cline;
+pub mod dsh;
 pub mod codex;
 pub mod gemini;
 pub mod opencode;

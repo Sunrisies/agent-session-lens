@@ -15,6 +15,7 @@
 | kilo | `~/.local/share/kilo/kilo.db`（SQLite） |
 | Codex | `~/.codex/sessions/<年>/<月>/<日>/rollout-*.jsonl[.zst]` |
 | Gemini CLI | `~/.gemini/tmp/<项目>/chats/session-*.jsonl` |
+| DeepSeek dsh | `~/.dsh/sessions/<项目>/session-<uuid>/session.v4.jsonl.zstd` |
 | Pi | `~/.pi/agent/sessions/<项目>/<时间>_<uuid>.jsonl` |
 | Qoder | `~/.qoder/projects/<slug>/<uuid>.jsonl` |
 | Cline | `<VS Code globalStorage>/saoudrizwan.claude-dev/tasks/<epoch_ms>/` |
@@ -33,6 +34,7 @@
 - SQLite 源：会话内每条 message 的 `input + output + reasoning`
 - Pi / Cline：各自按每条回复、每轮对话记录的用量
 - Codex：rollout 结束时写下的**线程累计值**。同一线程会被切成多个 rollout 文件，直接相加会高估约 3 倍，因此汇总时按 `thread_id` 取最大值
+- DeepSeek dsh：每条 `assistant/message` 的 `usage.totalTokens`
 - Gemini / Qoder / Claude：这些来源本身不记录 token，界面会写明
 
 ## 运行

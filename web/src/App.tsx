@@ -13,7 +13,7 @@ import { formatBytes, formatDuration, formatInt } from "@/lib/format";
 import type { SessionRecord } from "@/types";
 
 export default function App() {
-  const { state, error, booting, refreshing, mock, retry, rescan } = useLensState();
+  const { state, error, booting, refreshing, mock, progress, retry, rescan } = useLensState();
   const { theme, toggle } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -32,6 +32,7 @@ export default function App() {
           state={state}
           scanning={scanning}
           refreshing={refreshing}
+          progress={progress}
           mock={mock}
           theme={theme}
           onRefresh={rescan}

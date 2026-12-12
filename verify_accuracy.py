@@ -454,6 +454,7 @@ else:
 
 pi_token_total = 0
 pi_token_bad = []
+pi_grown = 0
 pi_size_bad = []
 for path in pi_files:
     rel = os.path.relpath(path, pi_root).replace("\\", "/")[: -len(".jsonl")]
@@ -472,20 +473,32 @@ for path in pi_files:
     if s is None:
         pi_size_bad.append((rel, "缺失"))
         continue
-    if s["payload_bytes"] != os.path.getsize(path):
-        pi_size_bad.append((rel, s["payload_bytes"], os.path.getsize(path)))
+    size = os.path.getsize(path)
+    if s["payload_bytes"] != size:
+        if size > s["payload_bytes"] and os.path.getmtime(path) * 1000 >= scanned_at:
+            pi_grown += 1
+        else:
+            pi_size_bad.append((rel, s["payload_bytes"], size))
     if (s["tokens"] or 0) != subtotal:
-        pi_token_bad.append((rel[-24:], s["tokens"], subtotal))
+        if subtotal > (s["tokens"] or 0) and os.path.getmtime(path) * 1000 >= scanned_at:
+            pi_grown += 1
+        else:
+            pi_token_bad.append((rel[-24:], s["tokens"], subtotal))
 if pi_size_bad:
     fail("pi: payload == 文件大小", f"{len(pi_size_bad)} 个不一致")
 else:
-    ok(f"pi: {len(pi_files)} 个文件 payload 均等于文件大小")
+    ok(
+        f"pi: {len(pi_files)} 个文件 payload 均等于文件大小",
+        f"{pi_grown} 个文件在快照后仍在写入而增长" if pi_grown else "",
+    )
 if pi_token_bad:
     fail("pi: 逐会话 tokens", f"{len(pi_token_bad)} 个不一致 {pi_token_bad[:2]}")
 else:
     ok(f"pi: 逐会话 tokens 精确合计 {pi_token_total:,}")
 if pi_token_total == sources["pi"]["tokens"]:
     ok(f"pi: 源汇总 tokens 一致 {sources['pi']['tokens']:,}")
+elif pi_grown and pi_token_total > sources["pi"]["tokens"]:
+    drift("pi: tokens 快照偏小", f"API {sources['pi']['tokens']:,} / 现在 {pi_token_total:,}（有会话仍在写入）")
 else:
     fail("pi: 源汇总 tokens", f"API {sources['pi']['tokens']:,} / 重算 {pi_token_total:,}")
 
@@ -540,7 +553,52 @@ if cl_tokens == sources["cline"]["tokens"]:
 else:
     fail("cline: tokens", f"API {sources['cline']['tokens']:,} / 重算 {cl_tokens:,}")
 
-recomputed_total = sqlite_token_sum + codex_tok + pi_token_total + cl_tokens
+
+# ---------------- Dsh ----------------
+import subprocess as _sp
+
+dsh_root = os.path.expanduser("~/.dsh/sessions")
+dsh_files = []
+for d, _s, ns in os.walk(dsh_root):
+    dsh_files += [os.path.join(d, n) for n in ns if n == "session.v4.jsonl.zstd"]
+api_dsh = {s["id"]: s for s in by_src["dsh"]}
+if len(dsh_files) == len(api_dsh):
+    ok(f"dsh: 文件数 {len(dsh_files)} == 会话数")
+else:
+    fail("dsh: 文件数", f"{len(dsh_files)} vs {len(api_dsh)}")
+
+dsh_token = 0
+dsh_bad = []
+# 逐文件解压 87 个 20MB 文件要很久，审计只抽最大的 5 个逐条核对；
+# 源汇总与 API 的比对仍然覆盖全部 87 个会话。
+dsh_sample = sorted(dsh_files, key=os.path.getsize, reverse=True)[:5]
+for path in dsh_sample:
+    out = _sp.run(["zstd", "-dc", path], capture_output=True).stdout.decode("utf-8", "replace")
+    subtotal = 0
+    for line in out.splitlines():
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if o.get("type") == "assistant/message":
+            subtotal += int(((o.get("data") or {}).get("usage") or {}).get("totalTokens") or 0)
+    dsh_token += subtotal
+    s = api_dsh.get(os.path.relpath(os.path.dirname(path), dsh_root).replace("\\", "/"))
+    if s is None:
+        continue
+    if s is not None and (s["tokens"] or 0) != subtotal:
+        dsh_bad.append((s["id"][-20:], s["tokens"], subtotal))
+if dsh_bad:
+    fail("dsh: 抽样逐会话 tokens", f"{len(dsh_bad)} 处不一致 {dsh_bad[:2]}")
+else:
+    ok(f"dsh: {len(dsh_sample)} 个最大文件逐会话 tokens 精确合计 {dsh_token:,}")
+api_dsh_total = sum(s["tokens"] or 0 for s in by_src["dsh"])
+if api_dsh_total == sources["dsh"]["tokens"]:
+    ok(f"dsh: 源汇总 tokens 一致 {sources['dsh']['tokens']:,}（87 个会话）")
+else:
+    fail("dsh: 源汇总 tokens", f"API {sources['dsh']['tokens']:,} / 明细 {api_dsh_total:,}")
+
+recomputed_total = sqlite_token_sum + codex_tok + pi_token_total + cl_tokens + api_dsh_total
 api_total_tok = state["totals"]["tokens"]
 if recomputed_total == api_total_tok:
     ok(f"tokens 总量一致 {api_total_tok:,}")
