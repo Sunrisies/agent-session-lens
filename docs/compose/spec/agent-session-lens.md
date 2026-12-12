@@ -269,3 +269,6 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 端到端测试里修了三个真 bug：agent 用 `read_to_string` 等 EOF 导致 10054（改为按 Content-Length 读）；上报 JSON 1.5MB 被 1MB body 上限挡住（ingest 单独放宽到 32MB）；单机设备名是 unknown（改为主机名）。实测两个 agent + 服务端本机共 8799 会话聚合正确，浏览器设备列与筛选均工作。
 - 树莓派真机验证 agent 模式又抓到一个 bug：agent 启动时若缓存为空会直接上报 0 会话的快照，而不是先扫描。已改为首次空缓存强制全量扫描再上报，实测从 0 变成 2934 个会话。
 - 又一个只在 systemd 下暴露的 bug：systemd unit 里没有 HOME 环境变量，home() 回退到当前目录（/），于是找不到 ~/.pi，上报 0 会话。改为 Unix 上从 /etc/passwd 按 USER 查真实 home。
+
+- 在用户真实环境完成跨设备部署：Windows 本机作中心服务端（`7878`），树莓派（aarch64 / Debian 13）用 musl 静态包以 agent 模式跑 systemd 服务，经 SSH 反向隧道（`8388`）上报。最终服务端聚合 3058 会话 / 99.4 亿 token，其中 `pi-sunrise` 124 个真实会话（如 `/home/hover/mavlink` 的 Pi 会话），浏览器设备列与筛选均正确。
+- 这条链路连续抓出四个只在真实环境暴露的 bug：agent 冷启动空缓存上报 0 会话、systemd 没有 HOME 导致找不到 `~/.pi`、读 HTTP 响应等 EOF 触发 10054、上报体 1.5MB 被 1MB 上限拒绝。每个都是先看到异常现象再定位，而不是靠静态审查。
