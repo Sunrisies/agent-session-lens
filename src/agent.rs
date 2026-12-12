@@ -13,8 +13,29 @@ pub fn run(endpoint: &str, token: &str, interval_secs: u64, once: bool) -> ! {
     let endpoint = endpoint.trim_end_matches('/').to_string();
     let device = crate::device::local_name();
 
+    let mut first_run = true;
     loop {
         let mut cache = Cache::load();
+        // 首次启动如果缓存是空的，必须先真正扫描一次再上报，
+        // 否则服务端会收到一份"0 个会话"的错误快照。
+        if first_run && cache.sources.values().all(|entry| entry.sessions.is_empty()) {
+            log("缓存为空，先执行一次全量扫描");
+            let state = crate::scan::scan_all(&mut cache);
+            cache.save();
+            first_run = false;
+            let report = AgentReport {
+                device: device.clone(),
+                reported_at: state.scanned_at,
+                state,
+            };
+            match post_report(&endpoint, token, &report) {
+                Ok(_) => log(&format!("首次上报 {} 个会话", report.state.totals.sessions)),
+                Err(err) => log(&format!("首次上报失败：{err}")),
+            }
+            thread::sleep(Duration::from_secs(interval_secs.max(30)));
+            continue;
+        }
+        first_run = false;
         let state = crate::scan::scan_all(&mut cache);
         cache.save();
 
