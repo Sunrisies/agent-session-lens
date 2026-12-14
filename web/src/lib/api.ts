@@ -1,4 +1,4 @@
-import type { AutostartState, DeviceDetail, ScanProgress, StateResponse } from "@/types";
+import type { AutostartState, DeviceDetail, ScanCommand, ScanProgress, StateResponse } from "@/types";
 import type { DevMock } from "@/dev-mock";
 
 export class ApiFailure extends Error {
@@ -127,6 +127,10 @@ export function fetchState(since?: number): Promise<StateResponse> {
     () => getJson<StateResponse>(url),
     (mock) => mock.state(since),
   );
+}
+
+export function fetchCommand(): Promise<ScanCommand> {
+  return getJson("/api/command");
 }
 
 export function fetchDeviceDetail(name: string): Promise<DeviceDetail> {

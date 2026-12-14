@@ -146,11 +146,24 @@ pub struct Unchanged {
     pub scanning: bool,
 }
 
+/// 服务端下发给 agent 的扫描指令：代次变化即触发一次扫描上报
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ScanCommand {
+    /// 单调递增的代次，agent 记住上次完成的代次
+    pub epoch: u64,
+    /// 谁触发的（manual / boot），只用于日志
+    pub reason: String,
+    /// 服务端期望该设备上报的代次
+    pub devices: std::collections::BTreeMap<String, u64>,
+}
+
 /// agent 上报给服务端的完整快照
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AgentReport {
     pub device: String,
     pub reported_at: i64,
+    /// 本次上报对应的扫描代次，服务端用它判断该设备是否已响应
+    pub epoch: u64,
     pub state: State,
 }
 

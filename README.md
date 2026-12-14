@@ -62,12 +62,13 @@ agent-session-lens --serve --token 你的令牌
 **终端采集客户端**（树莓派、其它电脑）：
 
 ```bash
-agent-session-lens --agent http://服务端地址:7878 --token 你的令牌 --interval 300
+agent-session-lens --agent https://al.sunrise1024.top --token 你的令牌
 ```
 
 - 客户端复用与服务端完全相同的扫描逻辑（支持全部 10 个数据源），扫完把整份快照 POST 到服务端的 `/api/ingest`
 - `--token` 必填；服务端设了 token 后，没有 token / token 错误的请求一律 401
-- `--interval` 默认 300 秒（最小 30 秒）；也可用环境变量 `ASL_SERVER` / `ASL_TOKEN` 代替命令行
+- 客户端不再定时扫描：只轮询服务端扫描代次，网页点「重新扫描」时才扫一次并上报（首次启动会先上报一次基线数据）
+- 也可用环境变量 `ASL_SERVER` / `ASL_TOKEN` 代替命令行
 - 设备名默认取主机名，可用 `ASL_DEVICE=pi-livingroom` 覆盖
 - 上报上限 32 MB（2933 个会话约 1.5 MB）；其它 API 仍是 1 MB
 - `GET /api/devices` 返回各设备的会话数、体积、token 与最后上报时间

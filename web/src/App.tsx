@@ -13,7 +13,7 @@ import { formatBytes, formatDuration, formatInt } from "@/lib/format";
 import type { SessionRecord } from "@/types";
 
 export default function App() {
-  const { state, error, booting, refreshing, mock, progress, retry, rescan } = useLensState();
+  const { state, error, booting, refreshing, mock, progress, command, retry, rescan } = useLensState();
   const { theme, toggle } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -62,6 +62,7 @@ export default function App() {
                 onSelect={(session) => setSelectedKey(session.id)}
                 active={activeDevice}
                 onActiveChange={setActiveDevice}
+                command={command}
               />
               <WarningsNote warnings={state.warnings} />
 

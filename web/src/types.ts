@@ -102,6 +102,12 @@ export type UnchangedState = {
 export type StateResponse = LensState | UnchangedState;
 
 /** 粗粒度扫描进度：百分比 + 当前阶段名，不追求精确 */
+export type ScanCommand = {
+  epoch: number;
+  reason: string;
+  devices: Record<string, number>;
+};
+
 export type ScanProgress = {
   percent: number;
   stage: string;

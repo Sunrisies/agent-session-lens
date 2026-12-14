@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::cache::Cache;
-use crate::model::{AgentReport, DeviceDetail, DeviceInfo, Health, SourceSummary, State, Unchanged};
+use crate::model::{AgentReport, DeviceDetail, DeviceInfo, Health, ScanCommand, SourceSummary, State, Unchanged};
 use crate::{autostart, scan};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -30,6 +30,10 @@ pub struct App {
     pub agent_mode: bool,
     /// 上报令牌（服务端校验 / agent 发送）
     pub token: String,
+    /// 扫描代次：每次 /api/rescan 递增，agent 轮询发现变化后扫描上报
+    pub scan_epoch: Mutex<u64>,
+    /// 每台设备最近一次上报对应的代次
+    pub device_epochs: Mutex<std::collections::BTreeMap<String, u64>>,
     /// 网页端 Basic 登录（由 --web-user / --web-pass 设置；留空则不启用）
     pub web_user: String,
     pub web_pass: String,
@@ -58,6 +62,8 @@ impl App {
             web_user,
             web_pass,
             devices: Mutex::new(std::collections::BTreeMap::new()),
+            scan_epoch: Mutex::new(1),
+            device_epochs: Mutex::new(std::collections::BTreeMap::new()),
         })
     }
 }
@@ -292,8 +298,12 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
                 Ok(report) => {
                     let device = report.device.clone();
                     let version = report.state.version;
+                    let report_epoch_for_response = report.epoch;
+                    lock(&app.device_epochs)
+                        .insert(device.clone(), report.epoch);
                     lock(&app.devices).insert(device.clone(), report);
-                    send_json(&mut stream, 200, &serde_json::json!({ "ok": true, "device": device, "version": version }));
+                    let current = *lock(&app.scan_epoch);
+                    send_json(&mut stream, 200, &serde_json::json!({ "ok": true, "device": device, "version": version, "epoch": report_epoch_for_response, "current_epoch": current }));
                 }
                 Err(err) => send_json(
                     &mut stream,
@@ -360,8 +370,23 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         }
 
         ("POST", "/api/rescan") => {
+            {
+                let mut epoch = lock(&app.scan_epoch);
+                *epoch += 1;
+                eprintln!("[http] 扫描代次提升到 {epoch}（全网重扫）");
+            }
             request_rescan(app);
             send_json(&mut stream, 200, &serde_json::json!({ "ok": true }));
+        }
+        ("GET", "/api/command") => {
+            // agent 轮询这个轻量接口领任务；无需带 token（只返回代次，无敏感数据）
+            let epoch = *lock(&app.scan_epoch);
+            let devices = lock(&app.device_epochs).clone();
+            send_json(&mut stream, 200, &ScanCommand {
+                epoch,
+                reason: "poll".to_string(),
+                devices,
+            });
         }
         ("GET", "/api/autostart") => {
             send_json(&mut stream, 200, &autostart::state());

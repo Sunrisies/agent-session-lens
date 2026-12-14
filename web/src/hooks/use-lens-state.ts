@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   describeError,
   clearCachedAuth,
+  fetchCommand,
   fetchHealth,
   fetchState,
   hasCachedAuth,
@@ -9,7 +10,7 @@ import {
   setCachedAuth,
   triggerRescan,
 } from "@/lib/api";
-import type { LensState, ScanProgress } from "@/types";
+import type { LensState, ScanCommand, ScanProgress } from "@/types";
 
 const POLL_ACTIVE_MS = 1200;
 const POLL_IDLE_MS = 2500;
@@ -21,6 +22,7 @@ export type LensStore = {
   refreshing: boolean;
   mock: boolean;
   progress: ScanProgress | null;
+  command: ScanCommand | null;
   retry: () => void;
   rescan: () => void;
 };
@@ -36,6 +38,7 @@ export function useLensState(): LensStore {
   const [refreshing, setRefreshing] = useState(false);
   const [mock, setMock] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [command, setCommand] = useState<ScanCommand | null>(null);
   const [epoch, setEpoch] = useState(0);
 
   const versionRef = useRef<number | null>(null);
@@ -64,6 +67,12 @@ export function useLensState(): LensStore {
         } else {
           versionRef.current = payload.version;
           setState(payload);
+        }
+        try {
+          const cmd = await fetchCommand();
+          if (!cancelled) setCommand(cmd);
+        } catch {
+          // 扫描指令是辅助信息，拿不到不影响主数据
         }
         // 扫描进度走独立的 /api/health：它不会因为数据版本没变就被 since 短路掉
         if (scanningRef.current) {
@@ -131,5 +140,5 @@ export function useLensState(): LensStore {
     });
   }, []);
 
-  return { state, error, booting, refreshing, mock, progress, retry, rescan };
+  return { state, error, booting, refreshing, mock, progress, command, retry, rescan };
 }

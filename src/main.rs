@@ -23,7 +23,6 @@ fn main() {
     let mut delayed = false;
     let mut agent_endpoint = String::new();
     let mut agent_token = String::new();
-    let mut agent_interval = 300u64;
     let mut web_user = String::new();
     let mut web_pass = String::new();
     let mut bind_addr = "127.0.0.1".to_string();
@@ -70,13 +69,6 @@ fn main() {
                 index += 1;
                 web_pass = args.get(index).cloned().unwrap_or_default();
             }
-            "--interval" => {
-                index += 1;
-                agent_interval = args
-                    .get(index)
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(300);
-            }
             "--open" => open = true,
             "--no-open" => open = false,
             "--port" => {
@@ -109,7 +101,7 @@ fn main() {
             if agent_token.is_empty() {
                 agent_token = std::env::var("ASL_TOKEN").unwrap_or_default();
             }
-            agent::run(&agent_endpoint, &agent_token, agent_interval, false);
+            agent::run(&agent_endpoint, &agent_token, false);
         }
         "install" => match autostart::set(true) {
             Ok(state) => log(&format!("开机自启已启用（任务 {}）", state.task)),
@@ -211,7 +203,6 @@ fn print_help() {
   --agent <url>           作为采集客户端运行，定时上报到中心服务端
   --server                显式作为中心服务端运行（默认）
   --token <token>         上报令牌：服务端设置后，客户端必须带同一个
-  --interval <秒>         上报间隔，默认 300 秒（最小 30 秒）
   --bind <ip>             监听地址，默认 127.0.0.1；容器场景可用 0.0.0.0
   --web-user / --web-pass 网页端 Basic 登录账号密码（也可用 ASL_WEB_USER / ASL_WEB_PASS）
   --once                  扫描一次并把结果以 JSON 打到标准输出

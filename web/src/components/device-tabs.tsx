@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { formatAgo, formatBytes, formatInt } from "@/lib/format";
 import { fetchDeviceDetail } from "@/lib/api";
 import { SessionTable } from "@/components/session-table";
-import type { DeviceDetail, DeviceInfo, SessionRecord } from "@/types";
+import type { DeviceDetail, DeviceInfo, ScanCommand, SessionRecord } from "@/types";
 
 type Props = {
   devices: DeviceInfo[];
@@ -14,6 +14,7 @@ type Props = {
   onSelect: (session: SessionRecord) => void;
   active: string | null;
   onActiveChange: (device: string | null) => void;
+  command: ScanCommand | null;
 };
 
 function formatTokens(n: number): string {
@@ -54,6 +55,7 @@ export function DeviceTabs({
   onSelect,
   active,
   onActiveChange,
+  command,
 }: Props) {
   const [details, setDetails] = useState<Record<string, DeviceDetail | null>>({});
   const [loading, setLoading] = useState(false);
@@ -116,6 +118,19 @@ export function DeviceTabs({
             <Monitor className="size-3.5" />
             {device.name}
             <span className="tnum text-subtle">{formatInt(device.sessions)}</span>
+            {command && device.name in command.devices ? (
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  command.devices[device.name] >= command.epoch ? "bg-ok" : "bg-signal",
+                )}
+                title={
+                  command.devices[device.name] >= command.epoch
+                    ? "已响应本次扫描"
+                    : `仍在上报 epoch ${command.devices[device.name]} / ${command.epoch}`
+                }
+              />
+            ) : null}
           </button>
         ))}
         {active ? (
