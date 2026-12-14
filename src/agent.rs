@@ -65,9 +65,7 @@ fn post_report(endpoint: &str, token: &str, report: &AgentReport) -> Result<u16,
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
         .ok_or_else(|| "仅支持 http:// 地址".to_string())?;
-    if url.starts_with("https://") {
-        return Err("当前版本不支持 HTTPS 上报，请用内网 HTTP 或加反向代理".to_string());
-    }
+    let is_https = url.starts_with("https://");
     let (authority, path) = match rest.split_once('/') {
         Some((host, path)) => (host, format!("/{path}")),
         None => (rest, "/".to_string()),
@@ -81,6 +79,38 @@ fn post_report(endpoint: &str, token: &str, report: &AgentReport) -> Result<u16,
         .trim_end_matches('/');
 
     let body = serde_json::to_vec(report).map_err(|e| format!("序列化失败：{e}"))?;
+
+    if is_https {
+        // 标准库没有 TLS； HTTPS 上报交给系统 curl（Linux/macOS 都有，无需新依赖）。
+        // body 可能 1.5MB，用临时文件传，避免命令行长度限制。
+        let file = std::env::temp_dir().join(format!("asl-report-{}.json", std::process::id()));
+        let sink = std::env::temp_dir().join(format!("asl-report-{}.out", std::process::id()));
+        std::fs::write(&file, &body).map_err(|e| format!("写临时文件失败：{e}"))?;
+        let output = std::process::Command::new("curl")
+            .args([
+                "-sS", "-o", &sink.to_string_lossy(), "-w", "%{http_code}", "--max-time", "60",
+                "-X", "POST",
+                "-H", &format!("X-Agent-Token: {token}"),
+                "-H", "Content-Type: application/json",
+                "--data-binary", &format!("@{}", file.display()),
+                &url,
+            ])
+            .output()
+            .map_err(|e| format!("调用 curl 失败（请安装 curl）：{e}"))?;
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(&sink);
+        let code = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let status = code.parse::<u16>().unwrap_or(0);
+        if (200..300).contains(&status) {
+            return Ok(status);
+        }
+        return Err(format!(
+            "HTTPS 上报失败：HTTP {} {}",
+            code,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
     let mut stream = TcpStream::connect(host_header)
         .map_err(|e| format!("无法连接 {host_header}：{e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));

@@ -273,3 +273,5 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 在用户真实环境完成跨设备部署：Windows 本机作中心服务端（`7878`），树莓派（aarch64 / Debian 13）用 musl 静态包以 agent 模式跑 systemd 服务，经 SSH 反向隧道（`8388`）上报。最终服务端聚合 3058 会话 / 99.4 亿 token，其中 `pi-sunrise` 124 个真实会话（如 `/home/hover/mavlink` 的 Pi 会话），浏览器设备列与筛选均正确。
 - 这条链路连续抓出四个只在真实环境暴露的 bug：agent 冷启动空缓存上报 0 会话、systemd 没有 HOME 导致找不到 `~/.pi`、读 HTTP 响应等 EOF 触发 10054、上报体 1.5MB 被 1MB 上限拒绝。每个都是先看到异常现象再定位，而不是靠静态审查。
 - 公网部署要求提供网页登录：给 Rust 服务加 `--web-user / --web-pass`（或 `ASL_WEB_USER / ASL_WEB_PASS`），Basic Auth 只保护网页与读接口，agent 上报仍走 `X-Agent-Token`。实现中发现 header 名 "Authorization:" 是 14 字节，解析时误用 13 导致永远匹配不上，加单测后定位并修正。
+- agent 的 HTTPS 上报：标准库无 TLS，改为在 https 分支把 body 写临时文件后调用系统 curl（两端都有，零新 Rust 依赖）。实测从 Windows 客户端经公网 `https://al.sunrise1024.top` 上报 2935 会话 HTTP 200。
+- 线上部署拓扑：`proxy.sunrise1024.top`（Ubuntu 24.04，已有 Caddy 容器管 80/443）上，`al.sunrise1024.top` 由 Caddy 自动签 Let's Encrypt 证书并反代到宿主机 `172.17.0.1:7878`；中心服务端以 systemd 跑，`--bind 0.0.0.0` 仅对容器网关可达，网页 Basic 登录 admin/sunrise2026，上报 token 独立校验。踩坑：Caddyfile 是 bind mount，sed 原地替换会 Resource busy，必须用 tee 覆盖；容器内 `127.0.0.1` 指向容器自身，反代宿主机服务要用 docker0 网关 IP。
