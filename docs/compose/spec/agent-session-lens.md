@@ -278,3 +278,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 401 Basic 挑战响应最初把 header 和 body 拼在同一行且 Content-Length 算错，curl 还能容忍但 Chromium 直接报 ERR_EMPTY_RESPONSE。改为分别写 header/body 并用 body 实际长度后浏览器正常弹出登录框。
 - 前端补 Basic 登录态：URL 里带凭据不会自动加到 XHR，所以检测 401 时弹一次登录框，凭据存 sessionStorage，后续 fetch 带 Authorization 头。关闭标签页即失效。
 - 最终公网部署验证：`https://al.sunrise1024.top/` 浏览器打开 → 401 登录 → 显示 pi-sunrise 的 124 个真实会话。过程中又修了两个只在浏览器暴露的问题：401 响应格式（Chromium 报 ERR_EMPTY_RESPONSE）、URL 带凭据不会自动加到 XHR（前端加登录态与 prompt）。服务端重启后设备快照短暂归零属预期（内存态，等下个上报周期）。
+- 用户要求「加 tab 页，每个设备消耗清楚，首页统计所有设备」：新增设备视图 —— 顶部 tab 行（全部设备 + 每设备），首页保留全局 KPI/来源条/全设备表；点某设备 tab 调 `/api/devices/detail?name=` 拉该设备详情，显示该设备专属五项指标卡（会话/正文/落盘/工作区/token）与只属于它的会话表。踩坑：`State` 结构体没加 `devices` 字段，导致 `/api/state` 不返回设备列表、前端 tab 栏不渲染；补上并在 `merge_state()` 填充后正常。

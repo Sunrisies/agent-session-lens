@@ -173,6 +173,7 @@ pub fn scan_all_with(cache: &mut Cache, progress: &Mutex<Option<Progress>>) -> S
         duration_ms: started.elapsed().as_millis() as u64,
         totals,
         sources,
+        devices: Vec::new(),
         sessions,
         warnings,
     }
@@ -204,6 +205,7 @@ pub fn state_from_cache(cache: &Cache) -> State {
         duration_ms: 0,
         totals,
         sources,
+        devices: Vec::new(),
         sessions,
         warnings: Vec::new(),
     }

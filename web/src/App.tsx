@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { TopBar } from "@/components/top-bar";
 import { KpiCards } from "@/components/kpi-cards";
 import { SourceStrip } from "@/components/source-strip";
-import { SessionTable } from "@/components/session-table";
+import { DeviceTabs } from "@/components/device-tabs";
 import { SessionDetailSheet } from "@/components/session-detail-sheet";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { BootSkeleton, ConnectionBanner, FatalError, WarningsNote } from "@/components/states";
@@ -17,12 +17,15 @@ export default function App() {
   const { theme, toggle } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [activeDevice, setActiveDevice] = useState<string | null>(null);
 
   const scanning = Boolean(state?.scanning);
 
   const selected = useMemo<SessionRecord | null>(() => {
     if (!selectedKey || !state) return null;
-    return state.sessions.find((s) => `${s.source}:${s.id}` === selectedKey) ?? null;
+    // merge_state 已把每条会话的 id 加上 device 前缀，全局唯一；
+    // 设备详情里的会话 id 与全局快照一致，直接按 id 找即可。
+    return state.sessions.find((s) => s.id === selectedKey) ?? null;
   }, [selectedKey, state]);
 
   return (
@@ -49,13 +52,16 @@ export default function App() {
 
           {state ? (
             <div className="space-y-3">
-              <KpiCards state={state} />
-              <SourceStrip sources={state.sources} />
-              <SessionTable
-                sessions={state.sessions}
+              {activeDevice ? null : <KpiCards state={state} />}
+              {activeDevice ? null : <SourceStrip sources={state.sources} />}
+              <DeviceTabs
+                devices={state.devices ?? []}
+                stateSessions={state.sessions}
                 scanning={scanning}
                 selectedKey={selectedKey}
-                onSelect={(session) => setSelectedKey(`${session.source}:${session.id}`)}
+                onSelect={(session) => setSelectedKey(session.id)}
+                active={activeDevice}
+                onActiveChange={setActiveDevice}
               />
               <WarningsNote warnings={state.warnings} />
 

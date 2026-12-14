@@ -45,6 +45,12 @@ export type DeviceInfo = {
   tokens: number;
 };
 
+export type DeviceDetail = {
+  info: DeviceInfo;
+  sources: SourceSummary[];
+  sessions: SessionRecord[];
+};
+
 export type SessionRecord = {
   id: string;
   /** 产生该会话的设备；单机模式下为本机名 */

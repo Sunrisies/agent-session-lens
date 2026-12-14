@@ -8,6 +8,9 @@ pub struct State {
     pub duration_ms: u64,
     pub totals: Totals,
     pub sources: Vec<SourceSummary>,
+    /// 各设备上报摘要（中心服务端聚合时填充；单机模式为空）
+    #[serde(default)]
+    pub devices: Vec<DeviceInfo>,
     pub sessions: Vec<SessionRecord>,
     pub warnings: Vec<String>,
 }
@@ -152,7 +155,7 @@ pub struct AgentReport {
 }
 
 /// 服务端记录每台设备的上报情况
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DeviceInfo {
     pub name: String,
     pub last_report: i64,
@@ -161,6 +164,16 @@ pub struct DeviceInfo {
     pub store_bytes: u64,
     pub workspace_bytes: u64,
     pub tokens: u64,
+}
+
+/// 单台设备的完整统计（给设备 tab 用）
+#[derive(Serialize, Clone)]
+pub struct DeviceDetail {
+    pub info: DeviceInfo,
+    /// 该设备各数据源的会话数 / 正文 / token
+    pub sources: Vec<SourceSummary>,
+    /// 该设备最近一次上报的会话列表
+    pub sessions: Vec<SessionRecord>,
 }
 
 #[derive(Serialize, Debug)]

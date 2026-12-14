@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::cache::Cache;
-use crate::model::{AgentReport, DeviceInfo, Health, State, Unchanged};
+use crate::model::{AgentReport, DeviceDetail, DeviceInfo, Health, SourceSummary, State, Unchanged};
 use crate::{autostart, scan};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
@@ -302,6 +302,47 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
                 ),
             }
         }
+        ("GET", "/api/devices/detail") => {
+            let name = query_value(query, "name").unwrap_or("");
+            let detail = lock(&app.devices).get(name).map(|report| {
+                // 按来源重新聚合该设备的会话（聚合后的 state.sources 是跨设备累加的）
+                let mut by_source: std::collections::BTreeMap<String, SourceSummary> =
+                    std::collections::BTreeMap::new();
+                for session in &report.state.sessions {
+                    let entry = by_source.entry(session.source.clone()).or_insert_with(|| {
+                        let mut sum = SourceSummary::new(
+                            &session.source,
+                            &session.source,
+                            "jsonl",
+                            "",
+                        );
+                        sum.status = "ok".to_string();
+                        sum
+                    });
+                    entry.sessions += 1;
+                    entry.payload_bytes += session.payload_bytes;
+                    entry.workspace_bytes += session.workspace_bytes;
+                    entry.tokens += session.tokens.unwrap_or(0);
+                }
+                DeviceDetail {
+                    info: DeviceInfo {
+                        name: report.device.clone(),
+                        last_report: report.reported_at,
+                        sessions: report.state.totals.sessions,
+                        payload_bytes: report.state.totals.payload_bytes,
+                        store_bytes: report.state.totals.store_bytes,
+                        workspace_bytes: report.state.totals.workspace_bytes,
+                        tokens: report.state.totals.tokens,
+                    },
+                    sources: by_source.into_values().collect(),
+                    sessions: report.state.sessions.clone(),
+                }
+            });
+            match detail {
+                Some(detail) => send_json(&mut stream, 200, &detail),
+                None => send(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"device not found"),
+            }
+        }
         ("GET", "/api/devices") => {
             let list: Vec<DeviceInfo> = lock(&app.devices)
                 .values()
@@ -448,6 +489,19 @@ fn merge_state(app: &App) -> State {
             // 服务端本机既在 own 里也在上报里，去重由 session.id 唯一性保证
         }
     }
+
+    out.devices = devices
+        .values()
+        .map(|r| DeviceInfo {
+            name: r.device.clone(),
+            last_report: r.reported_at,
+            sessions: r.state.totals.sessions,
+            payload_bytes: r.state.totals.payload_bytes,
+            store_bytes: r.state.totals.store_bytes,
+            workspace_bytes: r.state.totals.workspace_bytes,
+            tokens: r.state.totals.tokens,
+        })
+        .collect();
 
     // 版本取最大上报时间，保证任一设备上报后前端都能拉到新数据
     let newest = devices
