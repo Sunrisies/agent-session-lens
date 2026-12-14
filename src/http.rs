@@ -236,10 +236,15 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
         && path != "/api/ingest"
         && !has_basic_auth(authorization.as_deref(), &app.web_user, &app.web_pass)
     {
-        let head = "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\n\
-                    WWW-Authenticate: Basic realm=\"Agent Session Lens\"\r\n\
-                    Content-Length: 24\r\nConnection: close\r\n\r\nauthentication required";
+        let body = b"authentication required";
+        let head = format!(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\n\
+             WWW-Authenticate: Basic realm=\"Agent Session Lens\"\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
         let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(body);
         let _ = stream.flush();
         return;
     }
