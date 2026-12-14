@@ -176,6 +176,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
 
     let mut content_length = 0usize;
     let mut origin: Option<String> = None;
+    let mut host_header: Option<String> = None;
     let mut agent_token: Option<String> = None;
     let mut authorization: Option<String> = None;
     let mut header_bytes = 0usize;
@@ -203,6 +204,8 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
             content_length = value.trim().parse().unwrap_or(0);
         } else if trimmed.get(..7).is_some_and(|v| v.eq_ignore_ascii_case("origin:")) {
             origin = Some(trimmed[7..].trim().to_string());
+        } else if trimmed.get(..5).is_some_and(|v| v.eq_ignore_ascii_case("host:")) {
+            host_header = Some(trimmed[5..].trim().to_string());
         } else if trimmed.get(..14).is_some_and(|v| v.eq_ignore_ascii_case("x-agent-token:")) {
             agent_token = Some(trimmed[14..].trim().to_string());
         } else if trimmed.get(..14).is_some_and(|v| v.eq_ignore_ascii_case("authorization:")) {
@@ -226,7 +229,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
 
     // 浏览器发起的跨站 POST 会带 Origin，据此挡掉 CSRF；
     // curl 等非浏览器客户端不带该头，仍然可用。
-    if method == "POST" && !origin_allowed(origin.as_deref()) {
+    if method == "POST" && !origin_allowed(origin.as_deref(), host_header.as_deref()) {
         send(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"cross-origin request rejected");
         return;
     }
@@ -470,15 +473,26 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 /// 只允许本机来源的 POST：挡掉任意网页对 127.0.0.1 发起的简单请求（CSRF）。
-fn origin_allowed(origin: Option<&str>) -> bool {
+fn origin_allowed(origin: Option<&str>, host: Option<&str>) -> bool {
     let Some(origin) = origin else {
-        return true;
+        return true; // curl 等非浏览器客户端
     };
     let lowered = origin.to_ascii_lowercase();
     let host_port = lowered.split("://").nth(1).unwrap_or("");
     let host_port = host_port.split('/').next().unwrap_or("");
-    let host = host_port.rsplit_once(':').map_or(host_port, |(name, _)| name);
-    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    let origin_host = host_port.rsplit_once(':').map_or(host_port, |(name, _)| name);
+    if matches!(origin_host, "127.0.0.1" | "localhost" | "[::1]") {
+        return true;
+    }
+    // 公网域名部署：Origin 与请求 Host 一致即为同源
+    match host {
+        Some(host) => {
+            let hp = host.to_ascii_lowercase();
+            let h = hp.rsplit_once(':').map_or(hp.as_str(), |(name, _)| name);
+            h == origin_host
+        }
+        None => false,
+    }
 }
 /// 提前拒绝请求时也要把 body 读掉，否则关闭连接会让 RST 盖掉刚写的响应。
 fn drain(reader: &mut impl std::io::Read) {
@@ -652,11 +666,12 @@ mod tests {
     }
     #[test]
     fn rejects_cross_origin_posts() {
-        assert!(origin_allowed(None));
-        assert!(origin_allowed(Some("http://127.0.0.1:7878")));
-        assert!(origin_allowed(Some("http://localhost:7900")));
-        assert!(!origin_allowed(Some("https://evil.example.com")));
-        assert!(!origin_allowed(Some("http://127.0.0.1.evil.com")));
+        assert!(origin_allowed(None, None));
+        assert!(origin_allowed(Some("http://127.0.0.1:7878"), Some("127.0.0.1:7878")));
+        assert!(origin_allowed(Some("http://localhost:7900"), Some("localhost:7900")));
+        assert!(!origin_allowed(Some("https://evil.example.com"), Some("al.sunrise1024.top")));
+        assert!(!origin_allowed(Some("http://127.0.0.1.evil.com"), Some("127.0.0.1:7878")));
+        assert!(origin_allowed(Some("https://al.sunrise1024.top"), Some("al.sunrise1024.top")));
     }
 }
 

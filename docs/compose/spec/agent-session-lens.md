@@ -281,3 +281,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 用户要求「加 tab 页，每个设备消耗清楚，首页统计所有设备」：新增设备视图 —— 顶部 tab 行（全部设备 + 每设备），首页保留全局 KPI/来源条/全设备表；点某设备 tab 调 `/api/devices/detail?name=` 拉该设备详情，显示该设备专属五项指标卡（会话/正文/落盘/工作区/token）与只属于它的会话表。踩坑：`State` 结构体没加 `devices` 字段，导致 `/api/state` 不返回设备列表、前端 tab 栏不渲染；补上并在 `merge_state()` 填充后正常。
 - 用户要求「扫描由服务端触发，不要客户端自己定时扫」：改为代次（epoch）驱动。服务端 `/api/rescan` 递增 `scan_epoch`（初始 1），客户端轮询轻量 `GET /api/command` 拿到 epoch，只有 epoch 大于本地已完成值才扫一次并上报；上报带 epoch，服务端记入 `device_epochs`，前端在设备 tab 上用绿/橙点显示该设备是否已响应本次扫描。实测两次点 rescan（epoch 2/3）客户端都在 10~20 秒内响应。agent 不再有 `--interval` 参数。
 - `/api/command` 必须免 Basic 认证：agent 只带上报 token、不带网页密码，否则轮询拿到 401 文本而非代次 JSON，解析失败。
+- 公网部署下 `POST /api/rescan` 被 CSRF 防护拦成 403（Origin 是公网域名，而判断只认 127.0.0.1/localhost）。改为「Origin 的 host 与请求 Host 头一致即同源」，公网按钮恢复正常。
