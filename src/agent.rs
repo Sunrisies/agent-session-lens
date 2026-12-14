@@ -83,11 +83,16 @@ fn save_last_epoch(epoch: u64) {
 fn fetch_command(endpoint: &str) -> Result<ScanCommand, String> {
     let url = format!("{endpoint}/api/command");
     if url.starts_with("https://") {
-        let output = std::process::Command::new("curl")
-            .args(["-sS", "--max-time", "20", &url])
-            .output()
+        let mut cmd = std::process::Command::new("curl");
+        cmd.args(["-sS", "--max-time", "20", &url]);
+        crate::proc::no_window(&mut cmd);
+        let output = cmd.output()
             .map_err(|e| format!("调用 curl 失败：{e}"))?;
-        return serde_json::from_slice(&output.stdout)
+        let payload = output.stdout.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&output.stdout);
+        if payload.iter().all(|b| b.is_ascii_whitespace()) {
+            return Err("扫描指令为空，稍后重试".to_string());
+        }
+        return serde_json::from_slice(payload)
             .map_err(|e| format!("解析扫描指令失败：{e}"));
     }
     let rest = url.strip_prefix("http://").ok_or("仅支持 http(s) 地址")?;
@@ -132,8 +137,8 @@ fn post_report(endpoint: &str, token: &str, report: &AgentReport) -> Result<u16,
         let file = std::env::temp_dir().join(format!("asl-report-{}.json", std::process::id()));
         let sink = std::env::temp_dir().join(format!("asl-report-{}.out", std::process::id()));
         std::fs::write(&file, &body).map_err(|e| format!("写临时文件失败：{e}"))?;
-        let output = std::process::Command::new("curl")
-            .args([
+        let mut cmd = std::process::Command::new("curl");
+        cmd.args([
                 "-sS",
                 "-o",
                 &sink.to_string_lossy(),
@@ -150,7 +155,9 @@ fn post_report(endpoint: &str, token: &str, report: &AgentReport) -> Result<u16,
                 "--data-binary",
                 &format!("@{}", file.display()),
                 &url,
-            ])
+            ]);
+        crate::proc::no_window(&mut cmd);
+        let output = cmd
             .output()
             .map_err(|e| format!("调用 curl 失败（请安装 curl）：{e}"))?;
         let _ = std::fs::remove_file(&file);

@@ -8,6 +8,7 @@ mod cache;
 mod http;
 mod model;
 mod paths;
+mod proc;
 mod scan;
 mod time;
 mod util;
@@ -171,7 +172,10 @@ fn run_server_with_auth_bind(bind: &str, port: u16, open: bool, delayed: bool, t
 fn open_browser(url: &str) {
     #[cfg(windows)]
     {
-        let _ = Command::new("cmd").args(["/C", "start", "", url]).status();
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "", url]);
+        crate::proc::no_window(&mut cmd);
+        let _ = cmd.status();
     }
     #[cfg(target_os = "macos")]
     {
