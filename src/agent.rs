@@ -19,6 +19,9 @@ pub fn run(endpoint: &str, token: &str, once: bool) -> ! {
         match fetch_command(&endpoint) {
             Ok(command) => {
                 let last_done = load_last_epoch();
+                // 服务端重启后 epoch 会重新计数；若本地值反而更大，说明是旧代次，
+                // 重置为 0 让本轮扫描照常进行，否则客户端会永久"认为已完成"而不再上报。
+                let last_done = if last_done > command.epoch { 0 } else { last_done };
                 // 首次启动（last_done=0）或服务端点了重新扫描（epoch 提升）才扫描
                 if command.epoch > last_done {
                     log(&format!(
