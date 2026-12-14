@@ -32,18 +32,59 @@ function errorMessage(body: string): string {
   return text;
 }
 
+/** 公网部署时的 Basic 凭据：存 sessionStorage，关闭标签页即失效。 */
+const AUTH_KEY = "asl-basic-auth";
+
+export function hasCachedAuth(): boolean {
+  try {
+    return Boolean(sessionStorage.getItem(AUTH_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function setCachedAuth(user: string, pass: string): void {
+  try {
+    sessionStorage.setItem(AUTH_KEY, btoa(`${user}:${pass}`));
+  } catch {
+    // 隐私模式下 sessionStorage 不可用，忽略即可
+  }
+}
+
+export function clearCachedAuth(): void {
+  try {
+    sessionStorage.removeItem(AUTH_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function authHeader(): Record<string, string> {
+  try {
+    const encoded = sessionStorage.getItem(AUTH_KEY);
+    if (encoded) return { Authorization: `Basic ${encoded}` };
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, {
       cache: "no-store",
       ...init,
-      headers: { accept: "application/json", ...(init?.headers ?? {}) },
+      headers: { accept: "application/json", ...authHeader(), ...(init?.headers ?? {}) },
+      credentials: "same-origin",
     });
   } catch {
     throw new ApiFailure("无法连接本地服务", null);
   }
 
+  if (response.status === 401) {
+    throw new ApiFailure("需要登录", 401);
+  }
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new ApiFailure(

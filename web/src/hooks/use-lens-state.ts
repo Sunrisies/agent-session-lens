@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   describeError,
+  clearCachedAuth,
   fetchHealth,
   fetchState,
+  hasCachedAuth,
   isMockMode,
+  setCachedAuth,
   triggerRescan,
 } from "@/lib/api";
 import type { LensState, ScanProgress } from "@/types";
@@ -77,6 +80,20 @@ export function useLensState(): LensStore {
         setError(null);
       } catch (cause) {
         if (cancelled) return;
+        // 公网部署：服务端要求 Basic 登录。弹一次登录框，凭据存 sessionStorage 后重试。
+        const status = (cause as { status?: number }).status;
+        if (status === 401 && !hasCachedAuth()) {
+          const user = window.prompt("Agent 会话总览 · 用户名", "admin");
+          if (user !== null) {
+            const pass = window.prompt("密码");
+            if (pass !== null) {
+              setCachedAuth(user, pass);
+              setEpoch((value) => value + 1);
+              return;
+            }
+          }
+          clearCachedAuth();
+        }
         setError(describeError(cause));
       } finally {
         if (!cancelled) {
