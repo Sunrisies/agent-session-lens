@@ -11,12 +11,20 @@ mod paths;
 mod proc;
 mod scan;
 mod time;
+mod tls;
 mod util;
 
 use std::io::Write;
 use std::process::Command;
 
 fn main() {
+    if std::env::args().any(|a| a == "--tls-probe") {
+        match crate::tls::https_request("al.sunrise1024.top", "/api/command", "GET", &[], &[]) {
+            Ok((status, body)) => { println!("TLS OK status={status} body={}", &String::from_utf8_lossy(&body)[..body.len().min(100)]); }
+            Err(err) => println!("TLS ERR {err}"),
+        }
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = "serve".to_string();
     let mut port = 7878u16;

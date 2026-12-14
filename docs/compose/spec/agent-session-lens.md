@@ -283,3 +283,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - `/api/command` 必须免 Basic 认证：agent 只带上报 token、不带网页密码，否则轮询拿到 401 文本而非代次 JSON，解析失败。
 - 公网部署下 `POST /api/rescan` 被 CSRF 防护拦成 403（Origin 是公网域名，而判断只认 127.0.0.1/localhost）。改为「Origin 的 host 与请求 Host 头一致即同源」，公网按钮恢复正常。
 - Windows 上「一直闪终端」的根因不是 agent 本体（它是 GUI 子系统无窗口），而是它每 10 秒轮询/上报时启动的 `curl.exe` 子进程默认会新建控制台窗口。所有 `Command::new` 调用统一加 `CREATE_NO_WINDOW`（0x08000000）后消失。
+- 最终版的 Windows 静默方案：不再调用 curl 子进程（GUI 进程拉控制台子进程会闪窗，且实测 curl 在网络抖动时 60s 超时看起来像卡死）；改用 native-tls crate 直连 HTTPS（Windows=Schannel），零子进程、零窗口。同时保留 CREATE_NO_WINDOW 给 cmd 打开浏览器那一处。排查中一度误判「日志不新增=卡住」，实际是服务端 epoch 未变化、agent 本就无新指令可打印。
