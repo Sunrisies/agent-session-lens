@@ -83,16 +83,11 @@ fn save_last_epoch(epoch: u64) {
 fn fetch_command(endpoint: &str) -> Result<ScanCommand, String> {
     let url = format!("{endpoint}/api/command");
     if url.starts_with("https://") {
-        let mut cmd = std::process::Command::new("curl");
-        cmd.args(["-sS", "--max-time", "20", &url]);
-        crate::proc::no_window(&mut cmd);
-        let output = cmd.output()
-            .map_err(|e| format!("调用 curl 失败：{e}"))?;
-        let payload = output.stdout.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&output.stdout);
-        if payload.iter().all(|b| b.is_ascii_whitespace()) {
-            return Err("扫描指令为空，稍后重试".to_string());
+        let (status, payload) = crate::tls::https_get(&url)?;
+        if !(200..300).contains(&status) {
+            return Err(format!("获取扫描指令返回 HTTP {status}"));
         }
-        return serde_json::from_slice(payload)
+        return serde_json::from_slice(&payload)
             .map_err(|e| format!("解析扫描指令失败：{e}"));
     }
     let rest = url.strip_prefix("http://").ok_or("仅支持 http(s) 地址")?;
@@ -130,48 +125,15 @@ fn fetch_command(endpoint: &str) -> Result<ScanCommand, String> {
 
 fn post_report(endpoint: &str, token: &str, report: &AgentReport) -> Result<u16, String> {
     let url = format!("{endpoint}/api/ingest");
-    let is_https = url.starts_with("https://");
     let body = serde_json::to_vec(report).map_err(|e| format!("序列化失败：{e}"))?;
 
-    if is_https {
-        let file = std::env::temp_dir().join(format!("asl-report-{}.json", std::process::id()));
-        let sink = std::env::temp_dir().join(format!("asl-report-{}.out", std::process::id()));
-        std::fs::write(&file, &body).map_err(|e| format!("写临时文件失败：{e}"))?;
-        let mut cmd = std::process::Command::new("curl");
-        cmd.args([
-                "-sS",
-                "-o",
-                &sink.to_string_lossy(),
-                "-w",
-                "%{http_code}",
-                "--max-time",
-                "60",
-                "-X",
-                "POST",
-                "-H",
-                &format!("X-Agent-Token: {token}"),
-                "-H",
-                "Content-Type: application/json",
-                "--data-binary",
-                &format!("@{}", file.display()),
-                &url,
-            ]);
-        crate::proc::no_window(&mut cmd);
-        let output = cmd
-            .output()
-            .map_err(|e| format!("调用 curl 失败（请安装 curl）：{e}"))?;
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_file(&sink);
-        let code = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let status = code.parse::<u16>().unwrap_or(0);
+    if url.starts_with("https://") {
+        let token_header = format!("X-Agent-Token: {token}");
+        let (status, response) = crate::tls::https_post(&url, &token_header, &body)?;
         if (200..300).contains(&status) {
             return Ok(status);
         }
-        return Err(format!(
-            "HTTPS 上报失败：HTTP {} {}",
-            code,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(format!("HTTPS 上报失败：HTTP {status} {}", String::from_utf8_lossy(&response).trim()));
     }
 
     let rest = url.strip_prefix("http://").ok_or("仅支持 http:// 地址")?;

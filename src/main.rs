@@ -11,6 +11,7 @@ mod paths;
 mod proc;
 mod scan;
 mod time;
+mod tls;
 mod util;
 
 use std::io::Write;
