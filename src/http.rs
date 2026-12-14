@@ -240,6 +240,7 @@ fn handle(app: &Arc<App>, mut stream: TcpStream) {
     if !app.agent_mode
         && !app.web_user.is_empty()
         && path != "/api/ingest"
+        && path != "/api/command"
         && !has_basic_auth(authorization.as_deref(), &app.web_user, &app.web_pass)
     {
         let body = b"authentication required";
