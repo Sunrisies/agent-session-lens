@@ -43,7 +43,8 @@
 
 - 服务端跑在 `proxy.sunrise1024.top` 那台 Ubuntu 24.04 上，systemd 常驻，只监听 `127.0.0.1:7878`（`--bind 0.0.0.0` 供同机 Caddy 容器经 docker0 网关访问）
 - 现有 Caddy 容器负责 80/443 与 Let's Encrypt 自动签发，`al.sunrise1024.top` 反代到 `172.17.0.1:7878`
-- 树莓派以 agent 模式跑 systemd，经 `https://al.sunrise1024.top` 上报，设备名 `pi-sunrise`
+- 树莓派以 agent 模式跑 systemd 经 `https://al.sunrise1024.top` 上报，设备名 `pi-sunrise`；Windows 本机也以 agent 模式上报，设备名 `windows-pc`
+- 当前共两台设备：windows-pc 2935 条 + pi-sunrise 124 条 = 3059 个会话。表格有「设备」列和设备筛选 chips。
 - 网页端 Basic 登录由 Rust 服务自身校验（`ASL_WEB_USER` / `ASL_WEB_PASS`），agent 上报走独立的 `X-Agent-Token`
 
 服务端重启后设备数据会短暂归零（上报快照存在内存里），等客户端下一个 5 分钟周期重新上报即恢复。
