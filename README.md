@@ -37,6 +37,17 @@
 - DeepSeek dsh：每条 `assistant/message` 的 `usage.totalTokens`
 - Gemini / Qoder / Claude：这些来源本身不记录 token，界面会写明
 
+## 公网部署实例
+
+当前线上实例：<https://al.sunrise1024.top/>（用户名 `admin` / 密码 `sunrise2026`）。
+
+- 服务端跑在 `proxy.sunrise1024.top` 那台 Ubuntu 24.04 上，systemd 常驻，只监听 `127.0.0.1:7878`（`--bind 0.0.0.0` 供同机 Caddy 容器经 docker0 网关访问）
+- 现有 Caddy 容器负责 80/443 与 Let's Encrypt 自动签发，`al.sunrise1024.top` 反代到 `172.17.0.1:7878`
+- 树莓派以 agent 模式跑 systemd，经 `https://al.sunrise1024.top` 上报，设备名 `pi-sunrise`
+- 网页端 Basic 登录由 Rust 服务自身校验（`ASL_WEB_USER` / `ASL_WEB_PASS`），agent 上报走独立的 `X-Agent-Token`
+
+服务端重启后设备数据会短暂归零（上报快照存在内存里），等客户端下一个 5 分钟周期重新上报即恢复。
+
 ## 中心服务端 + 采集客户端
 
 同一个二进制既是服务端也是客户端。中心端汇总本机数据 + 各终端上报的数据，合并成一张表（新增「设备」列和设备筛选）。
@@ -59,7 +70,7 @@ agent-session-lens --agent http://服务端地址:7878 --token 你的令牌 --in
 - 设备名默认取主机名，可用 `ASL_DEVICE=pi-livingroom` 覆盖
 - 上报上限 32 MB（2933 个会话约 1.5 MB）；其它 API 仍是 1 MB
 - `GET /api/devices` 返回各设备的会话数、体积、token 与最后上报时间
-- 该版本仅支持 `http://` 上报（HTTPS 请在外层挂反向代理）
+- HTTPS 上报已支持：agent 检测到 `https://` 时调用系统 curl 发送（两端都需装 curl，无需 Rust TLS 依赖）
 
 服务端与客户端的开机自启方式不变：Windows 注册表 / Linux XDG / macOS LaunchAgent。agent 模式下建议配合 `--service` 用 systemd 常驻。
 
