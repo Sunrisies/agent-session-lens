@@ -14,15 +14,16 @@ pub fn run(endpoint: &str, token: &str, once: bool) -> ! {
     let endpoint = endpoint.trim_end_matches('/').to_string();
     let device = crate::device::local_name();
     let poll_secs = 10u64;
+    let mut first_loop = true;
 
     loop {
         match fetch_command(&endpoint) {
             Ok(command) => {
-                let last_done = load_last_epoch();
-                // 服务端重启后 epoch 会重新计数；若本地值反而更大，说明是旧代次，
-                // 重置为 0 让本轮扫描照常进行，否则客户端会永久"认为已完成"而不再上报。
+                // 每个新进程启动后都强制上报一次基线快照：
+                // 不能信任上一次进程留下的 epoch 文件（可能是别的实例/旧进程写的），
+                // 否则 launchd/systemd 重启后因为"代次已完成"而永远不再上报。
+                let last_done = if first_loop { 0 } else { load_last_epoch() };
                 let last_done = if last_done > command.epoch { 0 } else { last_done };
-                // 首次启动（last_done=0）或服务端点了重新扫描（epoch 提升）才扫描
                 if command.epoch > last_done {
                     log(&format!(
                         "收到扫描指令 epoch={}（已完成 {last_done}），开始扫描",
@@ -56,6 +57,7 @@ pub fn run(endpoint: &str, token: &str, once: bool) -> ! {
             }
             Err(err) => log(&format!("获取扫描指令失败：{err}")),
         }
+        first_loop = false;
         thread::sleep(Duration::from_secs(poll_secs));
     }
 }
