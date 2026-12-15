@@ -285,3 +285,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - Windows 上「一直闪终端」的根因不是 agent 本体（它是 GUI 子系统无窗口），而是它每 10 秒轮询/上报时启动的 `curl.exe` 子进程默认会新建控制台窗口。所有 `Command::new` 调用统一加 `CREATE_NO_WINDOW`（0x08000000）后消失。
 - 最终版的 Windows 静默方案：不再调用 curl 子进程（GUI 进程拉控制台子进程会闪窗，且实测 curl 在网络抖动时 60s 超时看起来像卡死）；改用 native-tls crate 直连 HTTPS（Windows=Schannel），零子进程、零窗口。同时保留 CREATE_NO_WINDOW 给 cmd 打开浏览器那一处。排查中一度误判「日志不新增=卡住」，实际是服务端 epoch 未变化、agent 本就无新指令可打印。
 - v0.4.6 最终验证：Windows agent 连续 30 秒密集采样，终端窗口出现 0 次、curl 子进程出现 0 秒、进程窗口句柄 0；同时收到 epoch=4 指令并在约 2 分钟内完成扫描上报（工作区 6.8GB）。之前一度误判 native-tls「卡住」，其实是 epoch 未变化且 agent 在无新指令时本就不打印日志。
+- 用户反馈「手动扫描没有成功失败提示」：新增前端 scanRequest 状态（idle/pending/done/failed）与扫描横幅。点击后显示「扫描指令已下发，等待设备响应」+ 每台设备的等待/完成图标；全部响应后显示「扫描完成 · N/N 台设备已上报」并给出「知道了」按钮；下发失败显示错误原文与「重试」。完成状态完全由 /api/command 的 epoch 与 devices 推导，无需改后端。线上实测 0/1 等待 → 1/1 完成闭环正常。
