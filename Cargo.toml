@@ -15,5 +15,5 @@ opt-level = 2
 lto = "thin"
 strip = true
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 native-tls = "0.2.18"

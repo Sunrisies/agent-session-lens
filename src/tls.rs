@@ -1,25 +1,25 @@
 use std::io::Read;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::io::Write;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::net::TcpStream;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::time::Duration;
 
 /// 跨平台 HTTPS：Windows 用 native-tls（Schannel，零子进程、零窗口），
 /// 其它平台用 curl（后台服务没有闪窗问题，且 cross 容器无 OpenSSL 开发库）。
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn https_get(url: &str) -> Result<(u16, Vec<u8>), String> {
     request_native_tls(url, "GET", &[], &[])
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn https_get(url: &str) -> Result<(u16, Vec<u8>), String> {
     request_curl(url, "GET", &[], &[])
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn https_post(url: &str, token_header: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
     request_native_tls(
         url,
@@ -32,12 +32,12 @@ pub fn https_post(url: &str, token_header: &str, body: &[u8]) -> Result<(u16, Ve
     )
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn https_post(url: &str, token_header: &str, body: &[u8]) -> Result<(u16, Vec<u8>), String> {
     request_curl(url, "POST", &[("header", token_header), ("header", "Content-Type: application/json")], body)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn request_native_tls(
     url: &str,
     method: &str,
@@ -74,7 +74,7 @@ fn request_native_tls(
     read_response(&mut tls)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn request_curl(
     url: &str,
     method: &str,
@@ -104,7 +104,7 @@ fn request_curl(
     parse_curl(out)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn parse_curl(out: std::process::Output) -> Result<(u16, Vec<u8>), String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let (body, code) = text.rsplit_once('\n').unwrap_or(("", "0"));
@@ -112,7 +112,7 @@ fn parse_curl(out: std::process::Output) -> Result<(u16, Vec<u8>), String> {
     Ok((status, body.as_bytes().to_vec()))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn read_response<R: Read>(reader: &mut R) -> Result<(u16, Vec<u8>), String> {
     let mut response = Vec::new();
     let mut byte = [0u8; 1];
