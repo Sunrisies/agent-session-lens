@@ -5,6 +5,7 @@ import { SourceStrip } from "@/components/source-strip";
 import { DeviceTabs } from "@/components/device-tabs";
 import { SessionDetailSheet } from "@/components/session-detail-sheet";
 import { SettingsDialog } from "@/components/settings-dialog";
+import { ScanStatusBanner } from "@/components/scan-status-banner";
 import { BootSkeleton, ConnectionBanner, FatalError, WarningsNote } from "@/components/states";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useLensState } from "@/hooks/use-lens-state";
@@ -13,7 +14,7 @@ import { formatBytes, formatDuration, formatInt } from "@/lib/format";
 import type { SessionRecord } from "@/types";
 
 export default function App() {
-  const { state, error, booting, refreshing, mock, progress, command, retry, rescan } = useLensState();
+  const { state, error, booting, refreshing, mock, progress, command, scanRequest, retry, rescan, dismissScanStatus } = useLensState();
   const { theme, toggle } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -52,6 +53,13 @@ export default function App() {
 
           {state ? (
             <div className="space-y-3">
+              <ScanStatusBanner
+                request={scanRequest}
+                command={command}
+                devices={state.devices ?? []}
+                onRetry={rescan}
+                onDismiss={() => dismissScanStatus()}
+              />
               {activeDevice ? null : <KpiCards state={state} />}
               {activeDevice ? null : <SourceStrip sources={state.sources} />}
               <DeviceTabs

@@ -15,6 +15,14 @@ import type { LensState, ScanCommand, ScanProgress } from "@/types";
 const POLL_ACTIVE_MS = 1200;
 const POLL_IDLE_MS = 2500;
 
+export type ScanRequest = {
+  /** 点击下发时的服务端 epoch；undefined 表示尚未下发 */
+  targetEpoch: number | null;
+  status: "idle" | "pending" | "done" | "failed";
+  error: string | null;
+  startedAt: number;
+};
+
 export type LensStore = {
   state: LensState | null;
   error: string | null;
@@ -23,8 +31,10 @@ export type LensStore = {
   mock: boolean;
   progress: ScanProgress | null;
   command: ScanCommand | null;
+  scanRequest: ScanRequest;
   retry: () => void;
   rescan: () => void;
+  dismissScanStatus: () => void;
 };
 
 /**
@@ -39,6 +49,12 @@ export function useLensState(): LensStore {
   const [mock, setMock] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [command, setCommand] = useState<ScanCommand | null>(null);
+  const [scanRequest, setScanRequest] = useState<ScanRequest>({
+    targetEpoch: null,
+    status: "idle",
+    error: null,
+    startedAt: 0,
+  });
   const [epoch, setEpoch] = useState(0);
 
   const versionRef = useRef<number | null>(null);
@@ -133,12 +149,44 @@ export function useLensState(): LensStore {
     setRefreshing(true);
     scanningRef.current = true;
     setState((prev) => (prev ? { ...prev, scanning: true } : prev));
-    void triggerRescan().catch((cause: unknown) => {
-      setError(describeError(cause));
-      setRefreshing(false);
-      setState((prev) => (prev ? { ...prev, scanning: false } : prev));
+    setScanRequest({
+      targetEpoch: command?.epoch ?? null,
+      status: "pending",
+      error: null,
+      startedAt: Date.now(),
     });
+    void triggerRescan()
+      .then(() => {
+        // 服务端 epoch 会在下一次 command 轮询里反映出来；
+        // 这里主动刷新一次让反馈更快出现。
+        void fetchCommand()
+          .then((cmd) => setCommand(cmd))
+          .catch(() => undefined);
+      })
+      .catch((cause: unknown) => {
+        const message = describeError(cause);
+        setError(message);
+        setRefreshing(false);
+        setScanRequest((prev) => ({ ...prev, status: "failed", error: message }));
+        setState((prev) => (prev ? { ...prev, scanning: false } : prev));
+      });
+  }, [command?.epoch]);
+
+  // 扫描完成情况完全由 command 推导：epoch 已提升且所有已注册设备都跟上目标代次
+  useEffect(() => {
+    if (scanRequest.status !== "pending" || !command || !scanRequest.targetEpoch) return;
+    if (command.epoch <= scanRequest.targetEpoch) return;
+    const names = Object.keys(command.devices);
+    const allAcked = names.length > 0 && names.every((name) => command.devices[name] >= command.epoch);
+    if (allAcked) {
+      setScanRequest((prev) => ({ ...prev, status: "done" }));
+      setRefreshing(false);
+    }
+  }, [command, scanRequest]);
+
+  const dismissScanStatus = useCallback(() => {
+    setScanRequest({ targetEpoch: null, status: "idle", error: null, startedAt: 0 });
   }, []);
 
-  return { state, error, booting, refreshing, mock, progress, command, retry, rescan };
+  return { state, error, booting, refreshing, mock, progress, command, scanRequest, retry, rescan, dismissScanStatus };
 }
