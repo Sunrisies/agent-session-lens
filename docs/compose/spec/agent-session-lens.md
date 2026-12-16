@@ -288,3 +288,4 @@ Windows 分支用用户级注册表 Run 键，纯 `std::process::Command` 调 `r
 - 用户反馈「手动扫描没有成功失败提示」：新增前端 scanRequest 状态（idle/pending/done/failed）与扫描横幅。点击后显示「扫描指令已下发，等待设备响应」+ 每台设备的等待/完成图标；全部响应后显示「扫描完成 · N/N 台设备已上报」并给出「知道了」按钮；下发失败显示错误原文与「重试」。完成状态完全由 /api/command 的 epoch 与 devices 推导，无需改后端。线上实测 0/1 等待 → 1/1 完成闭环正常。
 - 用户反馈布局太挤（KPI+数据源+设备 tab+两层筛选全平铺，会话表被挤到屏幕下方）：改为设备优先 —— 顶部一行 CompactSummary（会话/正文/落盘/工作区/token 五个小数字 + 明细展开），KPI 卡与数据源状态收进「明细」折叠区；来源 chips 默认只显示前 4 个 + 「+N」展开，设备 chips 合并同一行。实测会话表顶部从约 550px 降到 235px，第一屏可见会话行数翻倍；明细与 +N 展开交互均验证通过。
 - Mac 上有个会话的 cwd 就是 `$HOME`，递归遍历整个用户主目录导致扫描长时间卡死（CPU 0%、semaphore_wait）。`is_dangerous()` 增加判断：工作区等于用户主目录本身即跳过统计标 denied。Windows 盘符根、Unix 根目录同样处理。
+- Mac 上反复「扫描中但不上报」的最终根因：某个会话的 cwd 就是 `$HOME`，递归遍历整个用户主目录会长时间卡死（CPU 0%、semaphore_wait）。`is_dangerous()` 排除主目录本身后，Mac 手动脚本 30 秒内上报 184 会话。按用户选择，Mac 改为手动启动脚本 `~/.local/bin/agent-session-lens/start.sh`（launchd 自启在后台上下文网络/权限问题反复，已移除）。
