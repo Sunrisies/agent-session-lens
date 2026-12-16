@@ -295,6 +295,14 @@ fn is_dangerous(key: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
+    // 用户主目录本身不能递归统计：里面有 Library/缓存/整个项目树，
+    // 实测 macOS 上一个会话的 cwd 就是 $HOME，遍历会长时间卡住。
+    // 路径比较统一走 normalize，Windows 大小写不敏感也能覆盖。
+    let home = crate::paths::home();
+    let home_key = normalize(&home.to_string_lossy());
+    if !home_key.is_empty() && key == home_key {
+        return true;
+    }
     #[cfg(windows)]
     {
         let bytes = trimmed.as_bytes();
