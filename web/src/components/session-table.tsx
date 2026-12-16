@@ -131,6 +131,7 @@ export function SessionTable({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<string[]>([]);
   const [activeDevice, setActiveDevice] = useState<string | null>(null);
+  const [showAllSources, setShowAllSources] = useState(false);
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({
     key: "payload_bytes",
     dir: "desc",
@@ -235,14 +236,14 @@ export function SessionTable({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setActive([])}
-            aria-pressed={active.length === 0}
+            onClick={() => { setActive([]); setActiveDevice(null); }}
+            aria-pressed={active.length === 0 && activeDevice === null}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors",
-              active.length === 0
+              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors",
+              active.length === 0 && activeDevice === null
                 ? "bg-panel-3 font-medium text-foreground"
                 : "text-muted-foreground hover:bg-panel-2 hover:text-foreground",
             )}
@@ -251,7 +252,7 @@ export function SessionTable({
             <span className="tnum text-subtle">{formatInt(sessions.length)}</span>
           </button>
 
-          {SOURCES.map((meta) => {
+          {(showAllSources ? SOURCES : SOURCES.slice(0, 4)).map((meta) => {
             const on = active.includes(meta.id);
             const count = counts.get(meta.id) ?? 0;
             return (
@@ -261,33 +262,36 @@ export function SessionTable({
                 onClick={() => toggleSource(meta.id)}
                 aria-pressed={on}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors",
-                  on
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-panel-2 hover:text-foreground",
+                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] transition-colors",
+                  on ? "font-medium text-foreground" : "text-muted-foreground hover:bg-panel-2 hover:text-foreground",
                   count === 0 && !on && "opacity-45",
                 )}
-                style={
-                  on
-                    ? {
-                        backgroundColor: sourceSoftColor(meta.id),
-                        boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${sourceColor(meta.id)} 34%, transparent)`,
-                      }
-                    : undefined
-                }
+                style={on ? {
+                  backgroundColor: sourceSoftColor(meta.id),
+                  boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${sourceColor(meta.id)} 34%, transparent)`,
+                } : undefined}
               >
-                <span
-                  className="size-2 rounded-full"
-                  style={{ backgroundColor: sourceColor(meta.id) }}
-                />
+                <span className="size-2 rounded-full" style={{ backgroundColor: sourceColor(meta.id) }} />
                 {meta.label}
                 <span className="tnum text-subtle">{count}</span>
               </button>
             );
           })}
 
+          {SOURCES.length > 4 ? (
+            <button
+              type="button"
+              onClick={() => setShowAllSources((v) => !v)}
+              className="inline-flex h-7 shrink-0 items-center rounded-md px-2 text-[11px] text-subtle transition-colors hover:bg-panel-2 hover:text-foreground"
+              aria-label={showAllSources ? "收起来源筛选" : "展开全部来源"}
+            >
+              {showAllSources ? "收起" : `+${SOURCES.length - 4}`}
+            </button>
+          ) : null}
+
           {deviceCounts.size > 1 ? (
-            <div className="ml-1 flex flex-wrap items-center gap-1 border-l border-hair pl-2">
+            <>
+              <span className="mx-0.5 h-4 w-px shrink-0 bg-hair" />
               {Array.from(deviceCounts.entries())
                 .sort((a, b) => b[1] - a[1])
                 .map(([name, count]) => (
@@ -297,7 +301,7 @@ export function SessionTable({
                     onClick={() => setActiveDevice((prev) => (prev === name ? null : name))}
                     aria-pressed={activeDevice === name}
                     className={cn(
-                      "inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] transition-colors",
+                      "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 font-mono text-[11px] transition-colors",
                       activeDevice === name
                         ? "bg-signal/15 font-medium text-signal"
                         : "text-muted-foreground hover:bg-panel-2 hover:text-foreground",
@@ -308,10 +312,10 @@ export function SessionTable({
                     <span className="tnum text-subtle">{count}</span>
                   </button>
                 ))}
-            </div>
+            </>
           ) : null}
-        </div>
 
+        </div>
         <div className="ml-auto flex items-center gap-2.5 text-[11px] text-subtle">
           {scanning ? (
             <span className="flex items-center gap-1.5 font-medium text-signal">

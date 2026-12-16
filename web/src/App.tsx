@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { TopBar } from "@/components/top-bar";
-import { KpiCards } from "@/components/kpi-cards";
-import { SourceStrip } from "@/components/source-strip";
+import { CompactSummary } from "@/components/compact-summary";
 import { DeviceTabs } from "@/components/device-tabs";
 import { SessionDetailSheet } from "@/components/session-detail-sheet";
 import { SettingsDialog } from "@/components/settings-dialog";
@@ -60,8 +59,7 @@ export default function App() {
                 onRetry={rescan}
                 onDismiss={() => dismissScanStatus()}
               />
-              {activeDevice ? null : <KpiCards state={state} />}
-              {activeDevice ? null : <SourceStrip sources={state.sources} />}
+              <CompactSummary state={state} />
               <DeviceTabs
                 devices={state.devices ?? []}
                 stateSessions={state.sessions}
